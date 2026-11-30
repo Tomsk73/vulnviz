@@ -10,10 +10,18 @@ build:            ## Build the Go binaries into bin/
 	go build -o bin/api ./cmd/api
 	go build -o bin/ingest ./cmd/ingest
 
-test:             ## Unit tests and type-check the frontend
+test: web/node_modules/.package-lock.json ## Unit tests and type-check the frontend
 	go test ./...
 	go vet ./...
-	cd web && npx tsc -b
+	cd web && npm run typecheck
+
+# The frontend toolchain, installed from the lockfile on a fresh checkout and
+# again whenever the lockfile changes (npm rewrites node_modules/.package-lock.json
+# on every install). The type-check must use the project's own TypeScript: with
+# nothing installed, `npx tsc` fetches the unrelated, deprecated "tsc" package
+# from the registry and fails.
+web/node_modules/.package-lock.json: web/package-lock.json
+	cd web && npm ci --no-audit --no-fund
 
 db-up:            ## Start a local PostgreSQL (Chainguard image) on :5433
 	docker run -d --name vulnviz-pg -e POSTGRES_PASSWORD=vulnviz -e POSTGRES_USER=vulnviz -e POSTGRES_DB=vulnviz \

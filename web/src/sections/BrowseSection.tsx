@@ -12,7 +12,7 @@ const PAGE = 50
 /** A text or number input that reports its value once typing pauses, on Enter, or on blur. */
 function DebouncedInput({ value, onCommit, ...rest }: { value: string; onCommit: (v: string) => void } & Omit<InputHTMLAttributes<HTMLInputElement>, 'value' | 'onChange'>) {
   const [draft, setDraft] = useState(value)
-  const timer = useRef<number>()
+  const timer = useRef<number | undefined>(undefined)
   useEffect(() => setDraft(value), [value])
   useEffect(() => () => window.clearTimeout(timer.current), [])
   const commit = (v: string) => { window.clearTimeout(timer.current); if (v !== value) onCommit(v) }

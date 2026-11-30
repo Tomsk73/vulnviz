@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 
 /** Observes an element's width so SVG charts can size to their container. */
-export function useSize<T extends HTMLElement>(): [React.RefObject<T>, number] {
+export function useSize<T extends HTMLElement>(): [React.RefObject<T | null>, number] {
   const ref = useRef<T>(null)
   const [w, setW] = useState(0)
   useEffect(() => {

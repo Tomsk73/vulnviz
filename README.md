@@ -119,7 +119,7 @@ deploy/compose.yaml    local stack;  deploy/k8s   kustomize base + kind/prod ove
 
 ## Running locally
 
-Prerequisites: Go 1.25+, Node 20+, Docker, and for the cluster path kind and kubectl.
+Prerequisites: Go 1.25+, Node 20.19+ or 22.12+ (required by Vite 8), Docker, and for the cluster path kind and kubectl.
 
 ```bash
 make db-up                      # PostgreSQL on localhost:5433 (cgr.dev/chainguard/postgres)

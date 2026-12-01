@@ -4,16 +4,24 @@ export DATABASE_URL
 TAG ?= dev
 KIND_CLUSTER ?= vulnviz
 
-.PHONY: build test run-api run-web db-up db-down ingest-all ingest-cve ingest-advisories ingest-sync aggregate images kind-up kind-load kind-deploy kind-bootstrap kind-down manifests
+.PHONY: build test run-api run-web db-up db-down ingest-all ingest-cve ingest-advisories ingest-sync ingest-fix-dates ingest-triage aggregate images kind-up kind-load kind-deploy kind-bootstrap kind-down manifests
 
 build:            ## Build the Go binaries into bin/
 	go build -o bin/api ./cmd/api
 	go build -o bin/ingest ./cmd/ingest
 
-test:             ## Unit tests and type-check the frontend
+test: web/node_modules/.package-lock.json ## Unit tests and type-check the frontend
 	go test ./...
 	go vet ./...
-	cd web && npx tsc -b
+	cd web && npm run typecheck
+
+# The frontend toolchain, installed from the lockfile on a fresh checkout and
+# again whenever the lockfile changes (npm rewrites node_modules/.package-lock.json
+# on every install). The type-check must use the project's own TypeScript: with
+# nothing installed, `npx tsc` fetches the unrelated, deprecated "tsc" package
+# from the registry and fails.
+web/node_modules/.package-lock.json: web/package-lock.json
+	cd web && npm ci --no-audit --no-fund
 
 db-up:            ## Start a local PostgreSQL (Chainguard image) on :5433
 	docker run -d --name vulnviz-pg -e POSTGRES_PASSWORD=vulnviz -e POSTGRES_USER=vulnviz -e POSTGRES_DB=vulnviz \
@@ -40,6 +48,12 @@ ingest-advisories: build
 
 ingest-sync: build
 	./bin/ingest sync $(DISTROS)
+
+ingest-fix-dates: build ## Date fixes that have no advisory (distros with a fix_dates source)
+	./bin/ingest fix-dates $(DISTROS)
+
+ingest-triage: build ## Load the tracker's status of unfixed CVEs (distros with a triage source)
+	./bin/ingest triage $(DISTROS)
 
 aggregate: build  ## Rebuild derived tables only
 	./bin/ingest aggregate

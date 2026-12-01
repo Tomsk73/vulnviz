@@ -4,6 +4,14 @@ import { Filters, apiParams } from '../filters'
 import { distroColor, severityLabel } from '../palette'
 import { days, int, monthLabel } from '../format'
 
+/** "11,895 timed · 53% already fixed": fixes timed after publication, and the share that shipped before it. */
+function timedText(r: MTTRPoint): string {
+  const after = r.n - r.before_publication
+  if (r.before_publication === 0) return `${int(after)} timed fixes`
+  const share = (r.before_publication / r.n) * 100
+  return `${int(after)} timed · ${share < 1 ? '<1' : share.toFixed(0)}% already fixed`
+}
+
 export function Hero({ f, distros, selected }: { f: Filters; distros: DistroInfo[]; selected: string[] }) {
   const params = apiParams(f, selected)
   const { data, loading, error } = useGet<{ rows: MTTRPoint[] }>('/api/v1/mttr/summary', params)
@@ -25,15 +33,15 @@ export function Hero({ f, distros, selected }: { f: Filters; distros: DistroInfo
     <section className="hero" aria-labelledby="hero-h">
       <h2 id="hero-h">Median days to fix {sevText} {f.scope === 'recent' ? 'published' : 'fixed'} {range}{eco ? `, ${eco}` : ''}</h2>
       <p className="lede">
-        Days from the CVE's publication at cve.org to the first advisory that shipped a fix. The wide bar is the median; the thin bar
-        reaches the 90th percentile and is cut off when the tail runs past the scale. Only advisories whose date is a real remediation
-        date are timed{f.scope === 'recent' ? ', and only CVEs published inside the range count' : ', including fixes for CVEs published long before the range'}.
+        Days from the CVE's publication at cve.org to the first fix the distribution shipped{eco ? ` in ${eco}` : ', in any release'}, for CVEs
+        it had not already fixed by then. The wide bar is the median; the thin bar reaches the 90th percentile and is cut off when the
+        tail runs past the scale. Only fixes with a real fix date are timed{f.scope === 'recent' ? ', and only CVEs published inside the range count' : ', including fixes for CVEs published long before the range'}.
       </p>
       {error && <p className="error">Could not load the summary: {error}</p>}
       <div className="rank" style={loading ? { opacity: 0.55 } : undefined}>
         {rows.map(({ id, name, r }) => (
           <div key={id} style={{ display: 'contents' }}>
-            <div className="name" style={{ ['--c' as string]: distroColor(id) }}><i />{name}<small>{r ? `${int(r.n)} timed fixes` : ''}</small></div>
+            <div className="name" style={{ ['--c' as string]: distroColor(id) }}><i />{name}<small>{r ? timedText(r) : ''}</small></div>
             <div className="bar" style={{ ['--c' as string]: distroColor(id) }}>
               <span className="track" />
               {r && r.median != null ? (
@@ -47,7 +55,11 @@ export function Hero({ f, distros, selected }: { f: Filters; distros: DistroInfo
           </div>
         ))}
       </div>
-      <p className="rank-foot">Distributions whose feeds carry no fix timestamps show no bar; see "How each feed is read" below.</p>
+      <p className="rank-foot">
+        "Already fixed" is the share of dated fixes that shipped before the CVE record was published; they are counted, not timed. A feed that
+        dates the upload of a fix shows more of them than one that dates its advisory. Distributions whose feeds carry no fix
+        timestamps show no bar; see "How each feed is read" below.
+      </p>
     </section>
   )
 }

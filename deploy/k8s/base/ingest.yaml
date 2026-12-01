@@ -52,7 +52,11 @@ spec:
           persistentVolumeClaim: { claimName: vulnviz-ingest-scratch }
 ---
 # Daily: reload the CVE list (the CVE Program ships a full archive nightly) and
-# re-pull every distro bundle, then rebuild the derived tables.
+# re-pull every distro bundle, read Debian's tracker and look up the upload
+# dates of Debian fixes that have no advisory, then rebuild the derived tables.
+# For Debian these hosts must be reachable: deb.debian.org,
+# security-tracker.debian.org, salsa.debian.org, snapshot.debian.org and
+# metadata.ftp-master.debian.org.
 apiVersion: batch/v1
 kind: CronJob
 metadata:

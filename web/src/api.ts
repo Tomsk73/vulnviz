@@ -2,14 +2,27 @@ import { useEffect, useRef, useState } from 'react'
 
 export interface DistroInfo {
   id: string; name: string; homepage: string | null; notes: string | null
-  rules: { fix_time_basis?: string; trusted_kinds?: string[]; max_id_year_gap?: number; ecosystem_prefix?: string }
+  rules: { fix_time_basis?: string; trusted_kinds?: string[]; max_id_year_gap?: number; ecosystem_prefix?: string; fix_dates?: string; released_only?: boolean }
   advisories: number; fixed_cves: number; trusted_fixed_cves: number; open_cves: number
   first_trusted_fix: string | null; last_fix: string | null; last_ingest: string | null; last_ingest_ok: boolean | null
 }
 export interface MonthlyFix { distro: string; month: string; severity: string; fixes: number }
-export interface MTTRPoint { distro: string; month?: string; severity: string; n: number; median: number | null; mean: number | null; p25: number | null; p75: number | null; p90: number | null }
-export interface Bucket { distro: string; bucket: string; order: number; n: number }
-export interface OpenRow { distro: string; severity: string; age: string; order: number; n: number }
+/** Time-to-remediate stats. n counts every timed fix; before_publication of them shipped before the CVE record was published, and the statistics describe the rest. */
+export interface MTTRPoint { distro: string; month?: string; severity: string; n: number; before_publication: number; median: number | null; mean: number | null; p25: number | null; p75: number | null; p90: number | null }
+/** min_days (inclusive) and max_days (exclusive) are the bucket's range for the record browser; null is unbounded. */
+export interface Bucket { distro: string; bucket: string; order: number; n: number; min_days: number | null; max_days: number | null }
+/** state is the tracker's status of the CVE ('' when it gives none); see openStates in palette.ts. */
+export interface OpenRow { distro: string; severity: string; age: string; order: number; state: string; n: number; min_days: number | null; max_days: number | null; undated?: boolean }
+/** One row of the record browser: a CVE as one distribution fixed it or still lists it. */
+export interface RecordRow {
+  distro: string; cve_id: string; severity: string; cvss_score: number | null; cve_published: string | null
+  fix_time: string | null; fix_time_trusted: boolean
+  days: number | null            // publication to fix, or to now when open; null when it cannot be measured
+  advisory_id: string; state?: string; state_note?: string
+  ecosystem?: string; package?: string          // package mode
+  packages: number; package_names: string[] | null   // CVE mode: distinct package names, and the first few
+}
+export interface RecordPage { rows: RecordRow[]; total: number; limit: number; offset: number }
 export interface CVEMonth { month: string; severity: string; cves: number }
 export interface Ecosystem { ecosystem: string; fixes: number }
 export interface CVEDetail {
@@ -17,7 +30,7 @@ export interface CVEDetail {
   severity: string; cvss_score: number | null; cvss_vector: string | null; cvss_source: string | null; kev: boolean; cwes: string[]
   metrics: { source: string; version: string; score: number; severity: string; vector?: string }[]
   fixes: { distro: string; ecosystem: string; package: string; advisory_id: string; fix_time: string; fix_time_trusted: boolean; ttr_days: number | null }[]
-  open: { distro: string; ecosystem: string; package: string; advisory_id: string }[]
+  open: { distro: string; ecosystem: string; package: string; advisory_id: string; state?: string; state_note?: string }[]
 }
 export interface Status {
   cves: number; cve_first_published: string | null; cve_last_published: string | null

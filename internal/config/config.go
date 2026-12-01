@@ -6,6 +6,7 @@ package config
 import (
 	"fmt"
 	"os"
+	"strings"
 
 	"gopkg.in/yaml.v3"
 )
@@ -21,22 +22,69 @@ type Source struct {
 	RecordURL string `yaml:"record_url"`
 }
 
-// Rules controls how a distro's OSV records are turned into fix facts.
+// Rules controls how a distro's OSV records are turned into fix facts. It is
+// also published to the dashboard, which reads the JSON names.
 type Rules struct {
 	// FixTimeBasis is "published" (default) or "component_event" (use the
 	// latest fixed event timestamp recorded per affected component, as
 	// Chainguard publishes).
-	FixTimeBasis string `yaml:"fix_time_basis"`
+	FixTimeBasis string `yaml:"fix_time_basis" json:"fix_time_basis"`
 	// TrustedKinds lists advisory ID prefixes whose published date is a real
 	// remediation date. Empty means every kind is trusted.
-	TrustedKinds []string `yaml:"trusted_kinds"`
+	TrustedKinds []string `yaml:"trusted_kinds" json:"trusted_kinds,omitempty"`
 	// MaxIDYearGap, when set, marks a record untrusted if its published year
 	// exceeds the year embedded in its ID by more than this. 0 requires the
 	// years to match (catches backfilled historical errata); unset disables.
-	MaxIDYearGap *int `yaml:"max_id_year_gap,omitempty"`
+	MaxIDYearGap *int `yaml:"max_id_year_gap,omitempty" json:"max_id_year_gap,omitempty"`
 	// EcosystemPrefix restricts affected entries to ecosystems with this
 	// prefix (e.g. "Chainguard" to drop the duplicate Wolfi entries).
-	EcosystemPrefix string `yaml:"ecosystem_prefix"`
+	EcosystemPrefix string `yaml:"ecosystem_prefix" json:"ecosystem_prefix,omitempty"`
+	// MaxRelease, when positive, drops affected entries for releases numbered
+	// above it ("Debian:14" when it is 13). It is not configured: the ingest
+	// sets it from the ReleasedOnly source before parsing.
+	MaxRelease int `yaml:"-" json:"-"`
+}
+
+// ReleasedOnly limits a distro to versions that have been released, leaving
+// out the one still in development.
+type ReleasedOnly struct {
+	// Type is "debian_release": the current stable version is read from the
+	// archive's Release file for the stable suite, and anything numbered above
+	// it (testing) is left out. Because it is read at every load, the next
+	// version is picked up the day it becomes stable.
+	Type string `yaml:"type"`
+	// URL is that Release file.
+	URL string `yaml:"url"`
+}
+
+// FixDates describes a second source that says when a fixed version first
+// shipped, for advisories whose own date is not a fix date.
+type FixDates struct {
+	// Type is "debian_uploads": the date a Debian source package version was
+	// uploaded, from the package's changelog or, for versions the changelog no
+	// longer lists, from the snapshot archive.
+	Type string `yaml:"type"`
+	// ChangelogURL is the root of the archive's changelog service.
+	ChangelogURL string `yaml:"changelog_url"`
+	// SnapshotURL is the root of the snapshot archive, whose API lists every
+	// version of a package ever uploaded and when each first appeared.
+	SnapshotURL string `yaml:"snapshot_url"`
+}
+
+// Triage describes a distribution's own tracker, read for what its OSV feed
+// leaves out: the status of CVEs it has not fixed.
+type Triage struct {
+	// Type is "debian_tracker".
+	Type string `yaml:"type"`
+	// JSONURL is the tracker's JSON export: for every package, CVE and
+	// release, whether it is open and whether an advisory is planned.
+	JSONURL string `yaml:"json_url"`
+	// ListURL is the tracker's raw CVE list, the only place that names the
+	// CVEs nobody has looked at yet.
+	ListURL string `yaml:"list_url"`
+	// ReleaseURL is a template with {suite} for the archive's Release files,
+	// which tie the codenames the tracker uses to release numbers.
+	ReleaseURL string `yaml:"release_url"`
 }
 
 // Distro is one tracked distribution.
@@ -48,7 +96,13 @@ type Distro struct {
 	Bulk        *Source `yaml:"bulk"`
 	Incremental *Source `yaml:"incremental"`
 	Rules       Rules   `yaml:"rules"`
-	Enabled     *bool   `yaml:"enabled"`
+	// FixDates, when set, dates the fixes this distro's untimed advisories list.
+	FixDates *FixDates `yaml:"fix_dates"`
+	// ReleasedOnly, when set, leaves the distro's unreleased version out.
+	ReleasedOnly *ReleasedOnly `yaml:"released_only"`
+	// Triage, when set, adds the tracker's status of unfixed CVEs.
+	Triage  *Triage `yaml:"triage"`
+	Enabled *bool   `yaml:"enabled"`
 }
 
 // CVESource describes where the CVE list comes from.
@@ -90,6 +144,20 @@ func Load(path string) (*Config, error) {
 		}
 		if d.Rules.FixTimeBasis == "" {
 			d.Rules.FixTimeBasis = "published"
+		}
+		if f := d.FixDates; f != nil {
+			if f.Type != "debian_uploads" {
+				return nil, fmt.Errorf("distro %s: unknown fix_dates type %q", d.ID, f.Type)
+			}
+			if f.ChangelogURL == "" || f.SnapshotURL == "" {
+				return nil, fmt.Errorf("distro %s: fix_dates needs changelog_url and snapshot_url", d.ID)
+			}
+		}
+		if r := d.ReleasedOnly; r != nil && (r.Type != "debian_release" || r.URL == "") {
+			return nil, fmt.Errorf("distro %s: released_only needs type debian_release and a url", d.ID)
+		}
+		if t := d.Triage; t != nil && (t.Type != "debian_tracker" || t.JSONURL == "" || t.ListURL == "" || !strings.Contains(t.ReleaseURL, "{suite}")) {
+			return nil, fmt.Errorf("distro %s: triage needs type debian_tracker, json_url, list_url and release_url with {suite}", d.ID)
 		}
 		for _, s := range []*Source{d.Bulk, d.Incremental} {
 			if s == nil {

@@ -50,6 +50,24 @@ distros:
       fix_time_basis: published
       trusted_kinds: [__none__]
 
+  - id: dhi
+    name: Docker Hardened Images
+    homepage: https://github.com/docker-hardened-images/advisories
+    notes: >-
+      Docker began publishing this OSV feed on 9 November 2026. Published time
+      is when a record entered the feed, a median of about 90 days after the
+      CVE's publication for records that list a fix, and fixes carry no
+      timestamp of their own. Docker Hardened Images therefore contributes fix
+      coverage and backlog but is excluded from time-to-remediate statistics.
+      CVEs still under investigation are listed as affected, so they count as
+      open.
+    bulk:
+      type: osv_zip
+      url: https://osv-vulnerabilities.storage.googleapis.com/Docker%20Hardened%20Images/all.zip
+    rules:
+      fix_time_basis: published
+      trusted_kinds: [__none__]
+
   - id: redhat
     name: Red Hat
     homepage: https://security.access.redhat.com/data/osv/
@@ -83,15 +101,48 @@ distros:
     name: Debian
     homepage: https://security-tracker.debian.org/
     notes: >-
-      DSA, DLA and DTSA advisories carry real publication dates. DEBIAN-CVE
-      tracker records use the CVE's own publication date, so they count towards
-      fix coverage and backlog but not towards time-to-remediate.
+      DSA, DLA and DTSA advisories carry real publication dates. Most Debian
+      fixes never get an advisory: the security tracker only records the
+      version that fixed them, under the CVE's own date. Those fixes are dated
+      by when the fixed version first appeared in the Debian archive, or, when
+      that exact version was never uploaded, by the first upload above it. Only
+      released versions of Debian are counted: the testing release, which is
+      fed from unstable, is left out of the fixes, the timings and the backlog.
+      A fix whose version the archive has no record of stays untimed. Open CVEs
+      carry the status Debian's own tracker gives them (no advisory planned,
+      postponed, ignored, undetermined), and CVEs the tracker has not analysed
+      yet are counted as open too, although many of those will turn out not to
+      concern Debian.
     bulk:
       type: osv_zip
       url: https://osv-vulnerabilities.storage.googleapis.com/Debian/all.zip
     rules:
       fix_time_basis: published
       trusted_kinds: [DSA, DLA, DTSA]
+    # Fixes the tracker records without an advisory are dated by the upload of
+    # the fixed version. The snapshot archive lists every version of a package
+    # ever uploaded and when each first appeared; the package changelog covers
+    # uploads older than its records (March 2005) or too new for it.
+    fix_dates:
+      type: debian_uploads
+      changelog_url: https://metadata.ftp-master.debian.org/changelogs
+      snapshot_url: https://snapshot.debian.org
+    # Only released versions are measured. Testing is fed from unstable and is
+    # not a supported release, so it is left out. The archive says which
+    # version is stable today and anything numbered above it is dropped, so
+    # the next release is counted from the day it becomes stable.
+    released_only:
+      type: debian_release
+      url: https://deb.debian.org/debian/dists/stable/Release
+    # Debian's own tracker says why a CVE is still open in a release (no
+    # advisory planned, postponed, ignored, undetermined) and which CVEs nobody
+    # has analysed yet. The OSV feed carries neither: it lists the first kind
+    # as plain open entries and leaves the second out.
+    triage:
+      type: debian_tracker
+      json_url: https://security-tracker.debian.org/tracker/data/json
+      list_url: https://salsa.debian.org/security-tracker-team/security-tracker/-/raw/master/data/CVE/list
+      release_url: https://deb.debian.org/debian/dists/{suite}/Release
 
   - id: alpine
     name: Alpine

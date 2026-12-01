@@ -153,3 +153,52 @@ func TestParseRules(t *testing.T) {
 		t.Fatalf("ubuntu rules failed: %+v", a)
 	}
 }
+
+// Chainguard records a false-positive determination as "fixed in version 0":
+// the package was never affected, so it is neither a fix nor an open CVE. An
+// unfixed package carries the status of its latest event.
+func TestParseChainguardStates(t *testing.T) {
+	const rec = `{"id":"CGA-2","published":"2026-08-19T10:21:09Z","modified":"2026-09-01T00:00:00Z","upstream":["CVE-2026-1"],
+"affected":[
+{"package":{"name":"fp","ecosystem":"Chainguard"},"ranges":[{"type":"ECOSYSTEM","events":[{"introduced":"0"},{"fixed":"0"}]}],
+ "ecosystem_specific":{"components":[{"latest_event_status":"false_positive_determination","latest_event_timestamp":"2026-08-19T10:21:29Z"}]}},
+{"package":{"name":"waiting","ecosystem":"Chainguard"},"ranges":[{"type":"ECOSYSTEM","events":[{"introduced":"0"}]}],
+ "ecosystem_specific":{"components":[{"latest_event_status":"pending_upstream_fix","latest_event_timestamp":"2026-08-20T00:00:00Z"}]}},
+{"package":{"name":"wontfix","ecosystem":"Chainguard"},"ranges":[{"type":"ECOSYSTEM","events":[{"introduced":"0"}]}],
+ "ecosystem_specific":{"components":[{"latest_event_status":"fix_not_planned","latest_event_timestamp":"2026-08-20T00:00:00Z"}]}},
+{"package":{"name":"new","ecosystem":"Chainguard"},"ranges":[{"type":"ECOSYSTEM","events":[{"introduced":"0"}]}],
+ "ecosystem_specific":{"components":[{"latest_event_status":"detection","latest_event_timestamp":"2026-08-20T00:00:00Z"}]}},
+{"package":{"name":"done","ecosystem":"Chainguard"},"ranges":[{"type":"ECOSYSTEM","events":[{"introduced":"0"},{"fixed":"1.2.3-r1"}]}],
+ "ecosystem_specific":{"components":[{"latest_event_status":"fixed","latest_event_timestamp":"2026-08-25T12:00:00Z"}]}}]}`
+	d := config.Distro{ID: "chainguard", Rules: config.Rules{FixTimeBasis: "component_event", EcosystemPrefix: "Chainguard"}}
+	a, err := Parse([]byte(rec), d)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := map[string]Package{}
+	for _, p := range a.Packages {
+		got[p.Name] = p
+	}
+	if _, ok := got["fp"]; ok || len(a.Packages) != 4 {
+		t.Fatalf("the false positive must be dropped: %+v", a.Packages)
+	}
+	for name, want := range map[string]string{"waiting": "pending-upstream", "wontfix": "no-fix-planned", "new": "detected", "done": ""} {
+		if got[name].State != want {
+			t.Errorf("%s: state %q, want %q", name, got[name].State, want)
+		}
+	}
+	if p := got["done"]; p.Fixed != "1.2.3-r1" || p.FixTime == nil || p.FixTime.Format("2006-01-02") != "2026-08-25" {
+		t.Errorf("fixed package: %+v", p)
+	}
+	if !a.HasFix || !a.FixTimeTrusted || a.FixTime.Format("2006-01-02") != "2026-08-25" {
+		t.Errorf("advisory fix time should be the fixed event: %+v", a)
+	}
+
+	// An advisory whose only package is a false positive has nothing left.
+	const only = `{"id":"CGA-3","published":"2026-08-19T10:21:09Z","upstream":["CVE-2026-2"],
+"affected":[{"package":{"name":"fp","ecosystem":"Chainguard"},"ranges":[{"type":"ECOSYSTEM","events":[{"introduced":"0"},{"fixed":"0"}]}],
+ "ecosystem_specific":{"components":[{"latest_event_status":"false_positive_determination","latest_event_timestamp":"2026-08-19T10:21:29Z"}]}}]}`
+	if a, err = Parse([]byte(only), d); err != nil || len(a.Packages) != 0 || a.HasFix || a.FixTimeTrusted {
+		t.Errorf("false-positive-only advisory: %+v %v", a, err)
+	}
+}

@@ -122,13 +122,13 @@ func (s *staging) flush() error {
 	}
 	st.Close()
 
-	st, err = s.tx.PrepareContext(ctx, pq.CopyIn("advp_stage", "distro", "advisory_id", "ecosystem", "package", "introduced", "fixed", "fix_time"))
+	st, err = s.tx.PrepareContext(ctx, pq.CopyIn("advp_stage", "distro", "advisory_id", "ecosystem", "package", "introduced", "fixed", "fix_time", "state"))
 	if err != nil {
 		return err
 	}
 	for _, a := range s.buf {
 		for _, p := range a.Packages {
-			if _, err := st.ExecContext(ctx, a.Distro, a.ID, p.Ecosystem, p.Name, nullStr(p.Introduced), nullStr(p.Fixed), nullTime(p.FixTime)); err != nil {
+			if _, err := st.ExecContext(ctx, a.Distro, a.ID, p.Ecosystem, p.Name, nullStr(p.Introduced), nullStr(p.Fixed), nullTime(p.FixTime), nullStr(p.State)); err != nil {
 				return err
 			}
 			s.pkgRows++
@@ -180,8 +180,8 @@ func (s *staging) insertFromStage() error {
 		 SELECT DISTINCT ON (distro, id) distro, id, kind, published, modified, withdrawn, summary, cvss_vector, cvss_score, severity, has_fix, fix_time, fix_time_trusted, now()
 		 FROM adv_stage ORDER BY distro, id, modified DESC NULLS LAST`,
 		`INSERT INTO advisory_cves SELECT DISTINCT distro, advisory_id, cve_id FROM advc_stage`,
-		`INSERT INTO advisory_packages (distro, advisory_id, ecosystem, package, introduced, fixed, fix_time)
-		 SELECT DISTINCT distro, advisory_id, ecosystem, package, introduced, fixed, fix_time FROM advp_stage`,
+		`INSERT INTO advisory_packages (distro, advisory_id, ecosystem, package, introduced, fixed, fix_time, state)
+		 SELECT DISTINCT distro, advisory_id, ecosystem, package, introduced, fixed, fix_time, state FROM advp_stage`,
 	} {
 		if _, err := s.tx.ExecContext(ctx, q); err != nil {
 			return fmt.Errorf("merge: %w", err)

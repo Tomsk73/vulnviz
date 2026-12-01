@@ -11,6 +11,14 @@ export function days(d: number | null | undefined, digits = 1): string {
   if (Math.abs(d) >= 100) return Math.round(d).toLocaleString()
   return d.toFixed(digits)
 }
+/** A share of a whole as a percentage: "18%", "<1%" for a non-zero share that rounds to nothing, and never "100%" unless it is all of it. */
+export function share(part: number, whole: number): string {
+  if (!whole) return '–'
+  const p = (part / whole) * 100
+  if (part > 0 && p < 1) return '<1%'
+  if (part < whole && p > 99) return '>99%'
+  return `${Math.round(p)}%`
+}
 export function monthLabel(ym: string, short = false): string {
   const [y, m] = ym.split('-').map(Number)
   const d = new Date(Date.UTC(y, m - 1, 1))

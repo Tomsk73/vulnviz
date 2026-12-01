@@ -18,7 +18,7 @@ export function CveLookup({ distros }: { distros: DistroInfo[] }) {
 
   return (
     <section className="section lookup" aria-labelledby="lookup-h">
-      <div className="section-head"><div><h2 id="lookup-h">Look up one CVE</h2><p>See when each distribution fixed it, and where it is still open.</p></div></div>
+      <div className="section-head"><div><h2 id="lookup-h">Look up one CVE</h2><p>See which packages each distribution lists as affected, which of them are fixed, and how long each fix took.</p></div></div>
       <form onSubmit={submit}>
         <input value={q} onChange={e => setQ(e.target.value)} placeholder="CVE-2024-3094" aria-label="CVE ID" />
         <button type="submit" className="btn primary" disabled={busy}>Look up</button>

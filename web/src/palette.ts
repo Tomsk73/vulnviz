@@ -18,13 +18,23 @@ export const severityLabel: Record<string, string> = {
 export function severityColor(s: string): string { return `var(--sev-${s})` }
 
 /**
- * What a distribution's tracker says about a CVE it has not fixed, least
- * settled first. The API sends '' when the tracker says nothing (or the feed
- * has no tracker behind it); the filter spells that 'none'.
+ * What a distribution says about a CVE it has not fixed, least settled first
+ * (the order of facts.OpenStates in the API). Debian's tracker and
+ * Chainguard's feed each supply their own; the API sends '' when the
+ * distribution says nothing, which the filter spells 'none'.
  */
-export const openStates = ['none', 'unanalysed', 'undetermined', 'no-dsa', 'postponed', 'ignored', 'end-of-life', 'unimportant'] as const
+export const openStates = ['none', 'unanalysed', 'undetermined', 'detected', 'confirmed', 'pending-upstream', 'no-dsa', 'postponed',
+  'no-fix-planned', 'ignored', 'end-of-life', 'unimportant'] as const
 export const openStateLabel: Record<string, string> = {
-  none: 'No status given', unanalysed: 'Not yet analysed', undetermined: 'Undetermined', 'no-dsa': 'No advisory planned',
-  postponed: 'Postponed', ignored: 'Ignored', 'end-of-life': 'End of life', unimportant: 'Unimportant',
+  none: 'No status given', unanalysed: 'Not yet analysed', undetermined: 'Undetermined',
+  detected: 'Detected, not yet assessed', confirmed: 'Confirmed, no fix yet', 'pending-upstream': 'Waiting for an upstream fix',
+  'no-dsa': 'No advisory planned', postponed: 'Postponed', 'no-fix-planned': 'Fix not planned', ignored: 'Ignored',
+  'end-of-life': 'End of life', unimportant: 'Unimportant',
 }
 export const openStateKey = (state: string | undefined): string => state || 'none'
+
+/** Fixed against still open, on the severity ramp's own hue: the darker mark is the worse outcome. */
+export const outcomeSeries = [
+  { key: 'fixed', label: 'Fixed', color: 'var(--sev-low)' },
+  { key: 'open', label: 'Still open', color: 'var(--sev-critical)' },
+] as const

@@ -38,9 +38,33 @@ func TestParseRecordParams(t *testing.T) {
 		"?status=closed", "?min_days=abc", "?max_days=NaN", "?min_days=90&max_days=30", "?min_days=30&max_days=30",
 		"?undated=true&min_days=1", "?status=open&month=2025-01", "?month=2025-13", "?sort=package", "?status=open&sort=fixed",
 		"?order=up", "?limit=0", "?limit=5000", "?offset=-1", "?q=" + strings.Repeat("a", 201),
+		"?state=no-dsa", "?status=fixed&state=ignored", "?status=open&state=fixed",
 	} {
 		if _, err := parseRecordParams(httptest.NewRequest("GET", "/x"+bad, nil)); err == nil {
 			t.Errorf("expected error for %s", bad)
+		}
+	}
+}
+
+func TestRecordState(t *testing.T) {
+	// The API spells "no status" as none; every other state by its own name.
+	for name, want := range map[string]int{"none": 1, "unanalysed": 2, "undetermined": 3, "no-dsa": 4, "postponed": 5, "ignored": 6, "end-of-life": 7, "unimportant": 8, "": 0, "open": 0} {
+		if got := stateRank(name); got != want {
+			t.Errorf("stateRank(%q) = %d, want %d", name, got, want)
+		}
+	}
+	rp, err := parseRecordParams(httptest.NewRequest("GET", "/x?status=open&state=postponed", nil))
+	if err != nil || rp.State != 5 {
+		t.Fatalf("state filter: %+v %v", rp, err)
+	}
+	// In CVE mode the filter applies to the CVE's least settled status, so it
+	// is a HAVING on the grouped rows; in package mode it is a plain WHERE.
+	for unit, want := range map[string]string{"cve": "HAVING min(", "package": "WHERE 1=1 AND COALESCE(array_position("} {
+		r := httptest.NewRequest("GET", "/x?status=open&state=postponed&unit="+unit, nil)
+		p, _ := parseParams(r)
+		rp, _ := parseRecordParams(r)
+		if q, _, _, _ := recordQueries(p, rp); !strings.Contains(q, want) {
+			t.Errorf("%s: expected %q in\n%s", unit, want, q)
 		}
 	}
 }
@@ -116,10 +140,14 @@ func TestRecordQueriesBindEveryArg(t *testing.T) {
 	}
 	for _, status := range []string{"fixed", "open"} {
 		for _, unit := range []string{"cve", "package"} {
-			for _, extra := range []string{
+			extras := []string{
 				"", "&ecosystem=Ubuntu:24.04*", "&q=openssl", "&q=CVE-2024-3094", "&q=cve-2024-3", "&min_days=90", "&min_days=30&max_days=90",
 				"&undated=true", "&severity=critical,high", "&scope=all&basis=cve_month", "&ecosystem=Debian:12&q=ssl&max_days=0&sort=severity&order=asc",
-			} {
+			}
+			if status == "open" {
+				extras = append(extras, "&state=no-dsa", "&state=none&min_days=90", "&state=unanalysed&q=ssl&ecosystem=Debian:13")
+			}
+			for _, extra := range extras {
 				url := fmt.Sprintf("/api/v1/records?distros=debian,ubuntu&from=2025-01&to=2025-12&status=%s&unit=%s%s", status, unit, extra)
 				if status == "fixed" {
 					url += "&month=2025-03"

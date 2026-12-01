@@ -189,6 +189,9 @@ func Parse(data []byte, d config.Distro) (*Advisory, error) {
 		if d.Rules.EcosystemPrefix != "" && !strings.HasPrefix(eco, d.Rules.EcosystemPrefix) {
 			continue
 		}
+		if d.Rules.MaxRelease > 0 && ReleaseNumber(eco) > d.Rules.MaxRelease {
+			continue
+		}
 		var spec componentSpec
 		if len(af.EcoSpec) > 0 {
 			_ = json.Unmarshal(af.EcoSpec, &spec)
@@ -255,6 +258,23 @@ func Parse(data []byte, d config.Distro) (*Advisory, error) {
 		}
 	}
 	return a, nil
+}
+
+// ReleaseNumber returns the major release number in an ecosystem such as
+// "Debian:14" or "Debian:6.0", or 0 when it has none.
+func ReleaseNumber(ecosystem string) int {
+	i := strings.IndexByte(ecosystem, ':')
+	if i < 0 {
+		return 0
+	}
+	n := 0
+	for _, c := range ecosystem[i+1:] {
+		if c < '0' || c > '9' {
+			break
+		}
+		n = n*10 + int(c-'0')
+	}
+	return n
 }
 
 func kindTrusted(kind string, trusted []string) bool {

@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from 'react'
+import { openStates } from './palette'
 
 export type SortKey = 'days' | 'published' | 'fixed' | 'severity'
 
@@ -10,6 +11,7 @@ export interface Browse {
   min: string              // days, inclusive; '' = no lower bound
   max: string              // days, exclusive; '' = no upper bound
   undated: boolean         // only CVEs that have no publication date
+  state: string            // one tracker status of an open CVE (see openStates), '' = any (open only)
   month: string            // one 'YYYY-MM' of the range, '' = the whole range (fixed only)
   q: string                // CVE ID or package name
   sort: SortKey
@@ -18,7 +20,7 @@ export interface Browse {
 }
 
 export const browseDefaults: Browse = {
-  status: 'fixed', distro: '', severity: 'all', min: '', max: '', undated: false, month: '', q: '', sort: 'days', dir: 'desc', page: 0,
+  status: 'fixed', distro: '', severity: 'all', min: '', max: '', undated: false, state: '', month: '', q: '', sort: 'days', dir: 'desc', page: 0,
 }
 
 /** What a chart hands over when one of its marks is selected. */
@@ -30,7 +32,7 @@ export function bucketRange(r: { min_days: number | null; max_days: number | nul
 }
 
 const key: Record<keyof Browse, string> = {
-  status: 'b_status', distro: 'b_distro', severity: 'b_severity', min: 'b_min', max: 'b_max', undated: 'b_undated',
+  status: 'b_status', distro: 'b_distro', severity: 'b_severity', min: 'b_min', max: 'b_max', undated: 'b_undated', state: 'b_state',
   month: 'b_month', q: 'b_q', sort: 'b_sort', dir: 'b_dir', page: 'b_page',
 }
 
@@ -51,6 +53,7 @@ function read(): Browse {
     severity: q.get(key.severity) ?? 'all',
     min: number('min'), max: number('max'),
     undated: q.get(key.undated) === '1',
+    state: oneOf('state', openStates, '' as typeof openStates[number] | ''),
     month: /^\d{4}-\d{2}$/.test(month) ? month : '',
     q: q.get(key.q) ?? '',
     sort: oneOf('sort', ['days', 'published', 'fixed', 'severity'] as const, 'days'),

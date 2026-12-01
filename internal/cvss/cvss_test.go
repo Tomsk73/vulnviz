@@ -31,3 +31,15 @@ func TestBucket(t *testing.T) {
 		t.Fatal("bucket mapping wrong")
 	}
 }
+
+func TestNormalizeSeverity(t *testing.T) {
+	for in, want := range map[string]string{
+		"Critical": "critical", "important": "high", "moderate": "medium", "negligible": "low",
+		// Debian urgencies: only "unimportant" is a rating; the others say none was given.
+		"unimportant": "none", "not yet assigned": "", "end-of-life": "", "": "", "n/a": "",
+	} {
+		if got := NormalizeSeverity(in); got != want {
+			t.Errorf("NormalizeSeverity(%q) = %q, want %q", in, got, want)
+		}
+	}
+}

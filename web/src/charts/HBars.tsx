@@ -91,6 +91,8 @@ export function HBars({ categories, groups, mode, title, percent, onSelect, sele
                       <g key={g.key} {...button(ci, gi)} tabIndex={0} onMouseEnter={() => setHover({ c: ci, g: gi })} onFocus={() => setHover({ c: ci, g: gi })} aria-label={`${cat}, ${g.label}: ${int(v)}`}>
                         <rect x={0} y={yy - 1} width={innerW} height={barH + 2} fill="transparent" />
                         {w > 0 && <path d={`M0,${yy} H${w - r} Q${w},${yy} ${w},${yy + r} V${yy + barH - r} Q${w},${yy + barH} ${w - r},${yy + barH} H0 Z`} fill={g.color} />}
+                        {/* One bar per row leaves room to print its value, so it need not be hovered to be read. */}
+                        {groups.length === 1 && !percent && <text x={w + 8} y={yy + barH / 2} dy="0.35em" style={{ fill: 'var(--ink-2)', fontSize: 12, fontWeight: 600 }}>{compact(v)}</text>}
                       </g>
                     )
                   })}

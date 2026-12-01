@@ -27,6 +27,7 @@ type recordParams struct {
 	MinDays *float64   // days from CVE publication to the fix, or to now when open; inclusive
 	MaxDays *float64   // exclusive
 	Undated bool       // only CVEs without a publication date
+	State   int        // 1-based position in openStates of the status to keep (open only); 0 keeps all
 	Month   *time.Time // one month of the range, on the charts' month basis (fixed only)
 	CVE     string     // exact CVE ID
 	CVELike string     // LIKE pattern on the CVE ID
@@ -96,6 +97,14 @@ func parseRecordParams(r *http.Request) (recordParams, error) {
 		return rp, fmt.Errorf("min_days must be below max_days")
 	}
 	rp.Undated = q.Get("undated") == "true" || q.Get("undated") == "1"
+	if v := q.Get("state"); v != "" {
+		if rp.Status != "open" {
+			return rp, fmt.Errorf("state applies to open records only")
+		}
+		if rp.State = stateRank(v); rp.State == 0 {
+			return rp, fmt.Errorf("unknown state %q", v)
+		}
+	}
 	if rp.Undated && (rp.MinDays != nil || rp.MaxDays != nil) {
 		return rp, fmt.Errorf("undated cannot be combined with min_days or max_days")
 	}
@@ -161,6 +170,8 @@ type Record struct {
 	Trusted      bool       `json:"fix_time_trusted"`
 	Days         *float64   `json:"days"` // publication to fix, or to now when open; null when it cannot be measured
 	AdvisoryID   string     `json:"advisory_id"`
+	State        string     `json:"state,omitempty"`      // open records: the tracker's status, see openStates
+	StateNote    string     `json:"state_note,omitempty"` // and its own wording, e.g. "Minor issue"
 	Ecosystem    string     `json:"ecosystem,omitempty"`
 	Package      string     `json:"package,omitempty"`
 	Packages     int64      `json:"packages"`
@@ -259,11 +270,22 @@ func openCore(p params, rp recordParams, b *argBuilder) string {
 		where = append(where, "package ILIKE "+b.add(rp.PkgLike))
 	}
 	if p.Unit == "package" {
-		return fmt.Sprintf(`(SELECT distro, cve_id, severity, cve_published, cvss_score, advisory_id, ecosystem, package
+		if rp.State > 0 {
+			where = append(where, stateRankSQL+" = "+b.add(rp.State))
+		}
+		return fmt.Sprintf(`(SELECT distro, cve_id, severity, cve_published, cvss_score, advisory_id, ecosystem, package, state, state_note
 		                    FROM fact_open WHERE %s) f`, strings.Join(where, " AND "))
 	}
-	return fmt.Sprintf(`(SELECT distro, cve_id, severity, cve_published, max(cvss_score) AS cvss_score, min(advisory_id) AS advisory_id
-	                    FROM fact_open WHERE %s GROUP BY distro, cve_id, severity, cve_published) f`, strings.Join(where, " AND "))
+	// A CVE takes the least settled status among the rows that selected it,
+	// and that row's note.
+	having := ""
+	if rp.State > 0 {
+		having = " HAVING min(" + stateRankSQL + ") = " + b.add(rp.State)
+	}
+	return fmt.Sprintf(`(SELECT distro, cve_id, severity, cve_published, max(cvss_score) AS cvss_score, min(advisory_id) AS advisory_id,
+	                           %s AS state, (array_agg(state_note ORDER BY %s))[1] AS state_note
+	                    FROM fact_open WHERE %s GROUP BY distro, cve_id, severity, cve_published%s) f`,
+		stateOfRankSQL("min("+stateRankSQL+")"), stateRankSQL, strings.Join(where, " AND "), having)
 }
 
 const sevRankExpr = `CASE severity WHEN 'critical' THEN 5 WHEN 'high' THEN 4 WHEN 'medium' THEN 3 WHEN 'low' THEN 2 WHEN 'none' THEN 1 ELSE 0 END`
@@ -301,9 +323,11 @@ func recordOrder(p params, rp recordParams) string {
 func recordQueries(p params, rp recordParams) (countQ string, countArgs []any, pageQ string, pageArgs []any) {
 	core, pkgTable := fixedCore, "fact_fixes_pkg"
 	fixCols := "fix_time, fix_time_trusted, CASE WHEN fix_time_trusted THEN ttr_days END"
+	stateCols := "''::text, NULL::text"
 	if rp.Status == "open" {
 		core, pkgTable = openCore, "fact_open"
 		fixCols = "NULL::timestamptz, false, ROUND((EXTRACT(EPOCH FROM now() - cve_published) / 86400)::numeric, 1)"
+		stateCols = "state, state_note"
 	}
 	cb := &argBuilder{}
 	countQ = "SELECT count(*) FROM " + core(p, rp, cb)
@@ -312,7 +336,7 @@ func recordQueries(p params, rp recordParams) (countQ string, countArgs []any, p
 	from := core(p, rp, pb)
 	order := recordOrder(p, rp)
 	page := fmt.Sprintf("ORDER BY %s LIMIT %s OFFSET %s", order, pb.add(rp.Limit), pb.add(rp.Offset))
-	cols := "distro, cve_id, severity, cvss_score, cve_published, " + fixCols + ", advisory_id"
+	cols := "distro, cve_id, severity, cvss_score, cve_published, " + fixCols + ", advisory_id, " + stateCols
 	if p.Unit == "package" {
 		pageQ = fmt.Sprintf("SELECT %s, ecosystem, package, 1::bigint, NULL::text[] FROM %s %s", cols, from, page)
 		return countQ, cb.args, pageQ, pb.args
@@ -332,7 +356,7 @@ func recordQueries(p params, rp recordParams) (countQ string, countArgs []any, p
 		FROM (SELECT * FROM %s %s) r
 		LEFT JOIN LATERAL (
 			SELECT count(*) AS n, (array_agg(package ORDER BY package))[1:3] AS names
-			FROM (SELECT DISTINCT x.package FROM %s x WHERE x.distro = r.distro AND x.cve_id = r.cve_id%s) d
+			FROM (SELECT DISTINCT x.package FROM %s x WHERE x.distro = r.distro AND x.cve_id = r.cve_id AND x.package <> ''%s) d
 		) pk ON true
 		ORDER BY %s`, cols, from, page, pkgTable, scope, order)
 	return countQ, cb.args, pageQ, pb.args
@@ -354,11 +378,12 @@ func (s *Server) records(ctx context.Context, p params, rp recordParams) (*Recor
 			var r Record
 			var score, days sql.NullFloat64
 			var names pq.StringArray
+			var note sql.NullString
 			if err := rows.Scan(&r.Distro, &r.CVE, &r.Severity, &score, &r.CVEPublished, &r.FixTime, &r.Trusted, &days,
-				&r.AdvisoryID, &r.Ecosystem, &r.Package, &r.Packages, &names); err != nil {
+				&r.AdvisoryID, &r.State, &note, &r.Ecosystem, &r.Package, &r.Packages, &names); err != nil {
 				return err
 			}
-			r.CVSSScore, r.Days, r.PackageNames = nf(score), nf(days), names
+			r.CVSSScore, r.Days, r.PackageNames, r.StateNote = nf(score), nf(days), names, note.String
 			out.Rows = append(out.Rows, r)
 		}
 		return rows.Err()

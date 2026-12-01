@@ -16,3 +16,15 @@ export const severityLabel: Record<string, string> = {
   critical: 'Critical', high: 'High', medium: 'Medium', low: 'Low', none: 'None', unknown: 'Unrated', all: 'All severities',
 }
 export function severityColor(s: string): string { return `var(--sev-${s})` }
+
+/**
+ * What a distribution's tracker says about a CVE it has not fixed, least
+ * settled first. The API sends '' when the tracker says nothing (or the feed
+ * has no tracker behind it); the filter spells that 'none'.
+ */
+export const openStates = ['none', 'unanalysed', 'undetermined', 'no-dsa', 'postponed', 'ignored', 'end-of-life', 'unimportant'] as const
+export const openStateLabel: Record<string, string> = {
+  none: 'No status given', unanalysed: 'Not yet analysed', undetermined: 'Undetermined', 'no-dsa': 'No advisory planned',
+  postponed: 'Postponed', ignored: 'Ignored', 'end-of-life': 'End of life', unimportant: 'Unimportant',
+}
+export const openStateKey = (state: string | undefined): string => state || 'none'

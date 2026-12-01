@@ -126,12 +126,15 @@ func (s *Server) fixesMonthly(ctx context.Context, p params) ([]MonthlyFix, erro
 	return out, rows.Err()
 }
 
-// MTTRPoint is one (distro, month, severity) set of time-to-remediate stats in days.
+// MTTRPoint is one (distro, month, severity) set of time-to-remediate stats in
+// days. N counts every timed fix; Before is how many of them shipped before
+// the CVE record was published. The statistics describe the other N - Before.
 type MTTRPoint struct {
 	Distro   string   `json:"distro"`
 	Month    string   `json:"month,omitempty"`
 	Severity string   `json:"severity"`
 	N        int64    `json:"n"`
+	Before   int64    `json:"before_publication"`
 	Median   *float64 `json:"median"`
 	Mean     *float64 `json:"mean"`
 	P25      *float64 `json:"p25"`
@@ -139,10 +142,15 @@ type MTTRPoint struct {
 	P90      *float64 `json:"p90"`
 }
 
-const pctCols = `ROUND((percentile_cont(0.5) WITHIN GROUP (ORDER BY ttr_days))::numeric,2), ROUND(avg(ttr_days)::numeric,2),
-                 ROUND((percentile_cont(0.25) WITHIN GROUP (ORDER BY ttr_days))::numeric,2),
-                 ROUND((percentile_cont(0.75) WITHIN GROUP (ORDER BY ttr_days))::numeric,2),
-                 ROUND((percentile_cont(0.9) WITHIN GROUP (ORDER BY ttr_days))::numeric,2)`
+// pctCols are the time-to-remediate statistics of a group of timed fixes: how
+// many shipped before the CVE record was published, then median, mean and
+// percentiles of the rest (the same rule as the monthly roll-up).
+const pctCols = `count(*) FILTER (WHERE ttr_days < 0),
+                 ROUND((percentile_cont(0.5) WITHIN GROUP (ORDER BY ttr_days) FILTER (WHERE ttr_days >= 0))::numeric,2),
+                 ROUND((avg(ttr_days) FILTER (WHERE ttr_days >= 0))::numeric,2),
+                 ROUND((percentile_cont(0.25) WITHIN GROUP (ORDER BY ttr_days) FILTER (WHERE ttr_days >= 0))::numeric,2),
+                 ROUND((percentile_cont(0.75) WITHIN GROUP (ORDER BY ttr_days) FILTER (WHERE ttr_days >= 0))::numeric,2),
+                 ROUND((percentile_cont(0.9) WITHIN GROUP (ORDER BY ttr_days) FILTER (WHERE ttr_days >= 0))::numeric,2)`
 
 func (s *Server) mttrMonthly(ctx context.Context, p params) ([]MTTRPoint, error) {
 	b := &argBuilder{}
@@ -156,7 +164,7 @@ func (s *Server) mttrMonthly(ctx context.Context, p params) ([]MTTRPoint, error)
 		if len(p.Distros) > 0 {
 			where = append(where, "distro = ANY("+b.add(pq.Array(p.Distros))+")")
 		}
-		q = fmt.Sprintf(`SELECT distro, to_char(month,'YYYY-MM'), severity, fixes, ttr_median, ttr_mean, ttr_p25, ttr_p75, ttr_p90 FROM agg_monthly WHERE %s ORDER BY 1,2,3`, strings.Join(where, " AND "))
+		q = fmt.Sprintf(`SELECT distro, to_char(month,'YYYY-MM'), severity, fixes, before_pub, ttr_median, ttr_mean, ttr_p25, ttr_p75, ttr_p90 FROM agg_monthly WHERE %s ORDER BY 1,2,3`, strings.Join(where, " AND "))
 	} else {
 		src := factSource(p, b)
 		col := timeCol(p)
@@ -196,9 +204,9 @@ func (s *Server) scanMTTR(ctx context.Context, q string, args []any, withMonth b
 		var med, mean, p25, p75, p90 sql.NullFloat64
 		var dest []any
 		if withMonth {
-			dest = []any{&m.Distro, &m.Month, &m.Severity, &m.N, &med, &mean, &p25, &p75, &p90}
+			dest = []any{&m.Distro, &m.Month, &m.Severity, &m.N, &m.Before, &med, &mean, &p25, &p75, &p90}
 		} else {
-			dest = []any{&m.Distro, &m.Severity, &m.N, &med, &mean, &p25, &p75, &p90}
+			dest = []any{&m.Distro, &m.Severity, &m.N, &m.Before, &med, &mean, &p25, &p75, &p90}
 		}
 		if err := rows.Scan(dest...); err != nil {
 			return nil, err
@@ -288,6 +296,7 @@ type OpenRow struct {
 	Severity string   `json:"severity"`
 	Age      string   `json:"age"`
 	Order    int      `json:"order"`
+	State    string   `json:"state"` // the tracker's status, "" when it gives none; see openStates
 	N        int64    `json:"n"`
 	MinDays  *float64 `json:"min_days"`
 	MaxDays  *float64 `json:"max_days"`
@@ -313,11 +322,11 @@ func (s *Server) backlog(ctx context.Context, p params) ([]OpenRow, error) {
 	}
 	// Backlog is counted per CVE per distro (a CVE open in several packages counts once).
 	q := fmt.Sprintf(`
-		WITH o AS (SELECT DISTINCT distro, cve_id, severity, cve_published FROM fact_open WHERE %s)
+		WITH o AS (SELECT distro, cve_id, severity, cve_published, min(%s) AS st FROM fact_open WHERE %s GROUP BY distro, cve_id, severity, cve_published)
 		SELECT distro, severity,
 		       CASE WHEN cve_published IS NULL THEN 4 WHEN cve_published > now() - interval '30 days' THEN 0
 		            WHEN cve_published > now() - interval '90 days' THEN 1 WHEN cve_published > now() - interval '365 days' THEN 2 ELSE 3 END AS age,
-		       count(*) FROM o GROUP BY 1,2,3 ORDER BY 1,2,3`, strings.Join(where, " AND "))
+		       %s, count(*) FROM o GROUP BY 1,2,3,4 ORDER BY 1,2,3,4`, stateRankSQL, strings.Join(where, " AND "), stateOfRankSQL("st"))
 	rows, err := s.db.QueryContext(ctx, q, b.args...)
 	if err != nil {
 		return nil, err
@@ -326,7 +335,7 @@ func (s *Server) backlog(ctx context.Context, p params) ([]OpenRow, error) {
 	out := []OpenRow{}
 	for rows.Next() {
 		var r OpenRow
-		if err := rows.Scan(&r.Distro, &r.Severity, &r.Order, &r.N); err != nil {
+		if err := rows.Scan(&r.Distro, &r.Severity, &r.Order, &r.State, &r.N); err != nil {
 			return nil, err
 		}
 		r.Age = ageNames[r.Order]
@@ -479,6 +488,8 @@ type CVEOpen struct {
 	Ecosystem  string `json:"ecosystem"`
 	Package    string `json:"package"`
 	AdvisoryID string `json:"advisory_id"`
+	State      string `json:"state,omitempty"`      // the tracker's status, see openStates
+	StateNote  string `json:"state_note,omitempty"` // and its own wording
 }
 
 func (s *Server) cveDetail(ctx context.Context, id string) (*CVEDetail, error) {
@@ -511,7 +522,7 @@ func (s *Server) cveDetail(ctx context.Context, id string) (*CVEDetail, error) {
 		d.Fixes = append(d.Fixes, f)
 	}
 	rows.Close()
-	rows, err = s.db.QueryContext(ctx, `SELECT distro, ecosystem, package, advisory_id FROM fact_open WHERE cve_id = $1 ORDER BY distro, ecosystem, package`, id)
+	rows, err = s.db.QueryContext(ctx, `SELECT distro, ecosystem, package, advisory_id, state, COALESCE(state_note, '') FROM fact_open WHERE cve_id = $1 ORDER BY distro, ecosystem, package`, id)
 	if err != nil {
 		return nil, err
 	}
@@ -519,7 +530,7 @@ func (s *Server) cveDetail(ctx context.Context, id string) (*CVEDetail, error) {
 	d.Open = []CVEOpen{}
 	for rows.Next() {
 		var o CVEOpen
-		if err := rows.Scan(&o.Distro, &o.Ecosystem, &o.Package, &o.AdvisoryID); err != nil {
+		if err := rows.Scan(&o.Distro, &o.Ecosystem, &o.Package, &o.AdvisoryID, &o.State, &o.StateNote); err != nil {
 			return nil, err
 		}
 		d.Open = append(d.Open, o)

@@ -26,19 +26,20 @@ export function MttrSection({ f, distros, selected }: { f: Filters; distros: Dis
     const counts: Record<string, number> = {}
     for (const r of data?.rows ?? []) if (r.distro === id && r.severity === want && r.month) {
       // A percentile over one or two fixes is noise, not a trend; leave those months blank.
-      points[r.month] = r.n >= 3 ? r[stat] : null
-      counts[r.month] = r.n
+      const timed = r.n - r.before_publication
+      points[r.month] = timed >= 3 ? r[stat] : null
+      counts[r.month] = timed
     }
     return { key: id, label: distros.find(d => d.id === id)?.name ?? id, color: distroColor(id), points, counts }
   }).filter(s => Object.keys(s.points).length > 0), [data, selected, distros, stat, want])
 
   const tableRows = (data?.rows ?? []).filter(r => r.severity === want).map(r => ({
-    distro: distros.find(d => d.id === r.distro)?.name ?? r.distro, month: monthLabel(r.month!), n: r.n, median: r.median, p25: r.p25, p75: r.p75, p90: r.p90, mean: r.mean,
+    distro: distros.find(d => d.id === r.distro)?.name ?? r.distro, month: monthLabel(r.month!), n: r.n - r.before_publication, before: r.before_publication, median: r.median, p25: r.p25, p75: r.p75, p90: r.p90, mean: r.mean,
   }))
 
   return (
     <Section id="mttr" title="Time to remediate, by month"
-      lede={`Days between a CVE's publication and the first fix, for ${f.unit === 'cve' ? 'each CVE' : 'each package fix'} ${f.basis === 'fix_month' ? 'grouped by the month the fix shipped' : 'grouped by the month the CVE was published'}. Negative values mean the fix shipped before the CVE record did.`}
+      lede={`Days between a CVE's publication and the first fix, for ${f.unit === 'cve' ? 'each CVE' : 'each package fix'} ${f.basis === 'fix_month' ? 'grouped by the month the fix shipped' : 'grouped by the month the CVE was published'}. Fixes that shipped before the CVE record was published are counted in the table view but not timed.`}
       tools={
         <>
           <select className="select" value={stat} onChange={e => setStat(e.target.value as StatKey)} aria-label="Statistic">
@@ -51,7 +52,7 @@ export function MttrSection({ f, distros, selected }: { f: Filters; distros: Dis
         </>
       }
       table={<DataTable caption="Time to remediate by month" rows={tableRows} columns={[
-        { key: 'distro', label: 'Distribution' }, { key: 'month', label: 'Month' }, { key: 'n', label: 'Fixes', num: true, format: v => int(v as number) },
+        { key: 'distro', label: 'Distribution' }, { key: 'month', label: 'Month' }, { key: 'n', label: 'Fixes timed', num: true, format: v => int(v as number) }, { key: 'before', label: 'Already fixed at publication', num: true, format: v => int(v as number) },
         { key: 'median', label: 'Median', num: true, format: v => days(v as number) }, { key: 'p25', label: 'p25', num: true, format: v => days(v as number) },
         { key: 'p75', label: 'p75', num: true, format: v => days(v as number) }, { key: 'p90', label: 'p90', num: true, format: v => days(v as number) }, { key: 'mean', label: 'Mean', num: true, format: v => days(v as number) }]} />}>
       {error && <p className="error">Could not load time to remediate: {error}</p>}

@@ -1,5 +1,5 @@
 import { CVEDetail, DistroInfo } from '../api'
-import { distroColor, severityLabel } from '../palette'
+import { distroColor, openStateLabel, severityLabel } from '../palette'
 import { date, dateTime, days } from '../format'
 
 /** One CVE: its record, when each distribution fixed it, and where it is still open. */
@@ -32,7 +32,8 @@ export function CveCard({ detail, distros, embedded }: { detail: CVEDetail; dist
             {detail.open.map((o, i) => (
               <tr key={'o' + i} style={{ color: 'var(--ink-3)' }}>
                 <td><span className="chip" style={{ ['--c' as string]: distroColor(o.distro), border: 0, padding: 0, cursor: 'default' }}><i />{name(o.distro)}</span></td>
-                <td>{o.ecosystem}</td><td>{o.package}</td><td>{o.advisory_id}</td><td>not fixed</td><td className="num">–</td>
+                <td>{o.ecosystem}</td><td>{o.package}</td><td>{o.advisory_id}</td>
+                <td title={o.state_note || undefined}>{o.state ? `not fixed: ${openStateLabel[o.state].toLowerCase()}` : 'not fixed'}</td><td className="num">–</td>
               </tr>
             ))}
             {detail.fixes.length + detail.open.length === 0 && <tr><td colSpan={6} style={{ color: 'var(--ink-3)' }}>No tracked distribution lists this CVE.</td></tr>}

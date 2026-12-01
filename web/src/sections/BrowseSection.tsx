@@ -2,7 +2,7 @@ import { Fragment, InputHTMLAttributes, useEffect, useRef, useState } from 'reac
 import { CVEDetail, DistroInfo, RecordPage, RecordRow, useGet } from '../api'
 import { Filters, apiParams } from '../filters'
 import { Browse, SortKey, isDefaultBrowse } from '../browse'
-import { distroColor, severities, severityLabel } from '../palette'
+import { distroColor, openStateKey, openStateLabel, openStates, severities, severityLabel } from '../palette'
 import { date, days, int, monthLabel } from '../format'
 import { Section } from './Section'
 import { CveCard } from './CveCard'
@@ -59,6 +59,7 @@ export function BrowseSection({ f, distros, selected, b, set, reset }: {
     min_days: b.undated ? undefined : b.min || undefined,
     max_days: b.undated ? undefined : b.max || undefined,
     undated: b.undated ? 'true' : undefined,
+    state: !fixed && b.state ? b.state : undefined,
     q: b.q.trim() || undefined,
     sort, order: b.dir,
     limit: String(PAGE), offset: String(b.page * PAGE),
@@ -75,7 +76,7 @@ export function BrowseSection({ f, distros, selected, b, set, reset }: {
   const sortBy = (k: SortKey) => set(b.sort === k ? { dir: b.dir === 'desc' ? 'asc' : 'desc' } : { sort: k, dir: 'desc' })
   const setStatus = (status: Browse['status']) => {
     // The month and undated filters come from one chart each and do not carry over.
-    if (status !== b.status) set({ status, month: '', undated: false, sort: status === 'open' && b.sort === 'fixed' ? 'days' : b.sort })
+    if (status !== b.status) set({ status, month: '', undated: false, state: '', sort: status === 'open' && b.sort === 'fixed' ? 'days' : b.sort })
   }
 
   const cols: { key: string; label: string; sort?: SortKey; num?: boolean }[] = [
@@ -86,6 +87,7 @@ export function BrowseSection({ f, distros, selected, b, set, reset }: {
     ...(fixed ? [{ key: 'fixed', label: 'Fixed', sort: 'fixed' as const }] : []),
     { key: 'days', label: fixed ? 'Days to fix' : 'Days open', sort: 'days', num: true },
     ...(byPackage ? [{ key: 'release', label: 'Release' }, { key: 'package', label: 'Package' }] : [{ key: 'packages', label: 'Packages' }]),
+    ...(fixed ? [] : [{ key: 'state', label: 'Status' }]),
     { key: 'advisory', label: 'Advisory' },
   ]
 
@@ -102,6 +104,7 @@ export function BrowseSection({ f, distros, selected, b, set, reset }: {
   else if (b.min !== '' && b.max !== '') scope.push(`${b.min} to ${b.max} days ${span}`)
   else if (b.min !== '') scope.push(`${b.min} days or more ${span}`)
   else if (b.max !== '') scope.push(fixed && Number(b.max) === 0 ? 'fixed before the CVE was published' : `under ${b.max} days ${span}`)
+  if (!fixed && b.state) scope.push(`status: ${openStateLabel[b.state].toLowerCase()}`)
   if (b.q.trim()) scope.push(`matching “${b.q.trim()}”`)
   if (fixed) {
     if (f.basis === 'cve_month') scope.push(b.month ? `CVE published in ${monthLabel(b.month)}` : `CVE published ${range}`)
@@ -111,7 +114,7 @@ export function BrowseSection({ f, distros, selected, b, set, reset }: {
     }
   }
   const caveat = !fixed
-    ? 'Open as of the last feed refresh; the date range above does not apply. Days open run from the CVE’s publication to now.'
+    ? 'Open as of the last feed refresh; the date range above does not apply. Days open run from the CVE’s publication to now. Status is what the distribution’s own tracker says, where it has one; a CVE open in several releases shows the least settled.'
     : f.basis === 'fix_month'
       ? 'Only fixes with a real fix date are listed; switch to “By CVE month” to include the rest.'
       : 'Fixes whose feed gives no real fix date are listed without a duration (see “How each feed is read”).'
@@ -150,6 +153,15 @@ export function BrowseSection({ f, distros, selected, b, set, reset }: {
               <label>and under <DebouncedInput type="number" inputMode="decimal" className="input num" value={b.max} onCommit={v => set({ max: v })} aria-label={`Maximum days ${span}`} placeholder="any" /> days {span}</label>
             </span>
           )}
+        {!fixed && (
+          <label>
+            <span className="sr-only">Status in the distribution's tracker</span>
+            <select className="select" value={b.state} onChange={e => set({ state: e.target.value })}>
+              <option value="">Any status</option>
+              {openStates.map(k => <option key={k} value={k}>{openStateLabel[k]}</option>)}
+            </select>
+          </label>
+        )}
         {fixed && b.month && (
           <button type="button" className="tag" onClick={() => set({ month: '' })} title="Remove this filter">
             {f.basis === 'cve_month' ? 'CVE published' : 'Fixed'} in {monthLabel(b.month)}<span aria-hidden>×</span>
@@ -168,7 +180,7 @@ export function BrowseSection({ f, distros, selected, b, set, reset }: {
         <small>{caveat}</small>
       </p>
 
-      <div className={`table-wrap browse-table${loading ? ' loading' : ''}`}>
+      <div className={`table-wrap browse-table${loading ? ' loading' : ''}${fixed ? '' : ' with-status'}`}>
         <table className="data">
           <caption className="sr-only">{noun}, {scope.join(', ')}</caption>
           <thead>
@@ -200,11 +212,20 @@ export function BrowseSection({ f, distros, selected, b, set, reset }: {
                     {byPackage
                       ? <><td>{r.ecosystem}</td><td>{r.package}</td></>
                       : <td>
-                          <span className="clip" title={names.length < r.packages ? `${names.join(', ')} and ${int(r.packages - names.length)} more` : names.join(', ')}>
-                            {names.join(', ')}{r.packages > names.length && <span className="more"> +{int(r.packages - names.length)}</span>}
-                          </span>
+                          {r.packages === 0
+                            ? <span className="more">not assigned to a package</span>
+                            : <span className="clip" title={names.length < r.packages ? `${names.join(', ')} and ${int(r.packages - names.length)} more` : names.join(', ')}>
+                                {names.join(', ')}{r.packages > names.length && <span className="more"> +{int(r.packages - names.length)}</span>}
+                              </span>}
                         </td>}
-                    <td>{r.advisory_id}</td>
+                    {!fixed && (
+                      <td>
+                        {r.state
+                          ? <span className="clip" title={r.state_note || undefined}>{openStateLabel[openStateKey(r.state)]}{r.state_note && <span className="more"> · {r.state_note}</span>}</span>
+                          : <span className="more">–</span>}
+                      </td>
+                    )}
+                    <td>{r.advisory_id || <span className="more">–</span>}</td>
                   </tr>
                   {expanded && <tr className="detail-row"><td colSpan={cols.length}><CveDetailRow id={r.cve_id} distros={distros} /></td></tr>}
                 </Fragment>

@@ -1,10 +1,24 @@
-import { CVEDetail, DistroInfo } from '../api'
+import { CVEDetail, CVEPackage, DistroInfo } from '../api'
 import { distroColor, openStateLabel, severityLabel } from '../palette'
 import { date, dateTime, days } from '../format'
 
-/** One CVE: its record, when each distribution fixed it, and where it is still open. */
+/** "Fixed 12 Mar 2025", "Fixed, date not known", "Not fixed: no advisory planned". */
+function statusText(p: CVEPackage): string {
+  if (p.status === 'fixed') return p.fix_time ? `Fixed ${date(p.fix_time)}` : 'Fixed, date not known'
+  return p.state ? `Not fixed: ${openStateLabel[p.state].toLowerCase()}` : 'Not fixed'
+}
+
+/** Days from the CVE's publication to the fix, or how long the package has been open. */
+function daysText(p: CVEPackage): string {
+  if (p.days == null) return '–'
+  if (p.status === 'open') return `${days(p.days, 0)} so far`
+  return p.days < 0 ? `${days(-p.days)} before` : days(p.days)
+}
+
+/** One CVE: its record, and for each distribution every package it lists as affected, fixed or not. */
 export function CveCard({ detail, distros, embedded }: { detail: CVEDetail; distros: DistroInfo[]; embedded?: boolean }) {
   const name = (id: string) => distros.find(d => d.id === id)?.name ?? id
+  const open = detail.packages.filter(p => p.status === 'open').length
   return (
     <div className={`cve-card${embedded ? ' embedded' : ''}`}>
       <h3>{detail.id} <span className={`sev ${detail.severity}`}>{severityLabel[detail.severity]}{detail.cvss_score != null ? ` ${detail.cvss_score}` : ''}</span>{detail.kev && <span className="sev" style={{ background: 'var(--danger)', marginLeft: 6 }}>Known exploited</span>}</h3>
@@ -13,30 +27,25 @@ export function CveCard({ detail, distros, embedded }: { detail: CVEDetail; dist
         {detail.cvss_source && <span>Score from {detail.cvss_source}</span>}
         {detail.cwes.length > 0 && <span>{detail.cwes.join(', ')}</span>}
         <span>{detail.state.toLowerCase()}</span>
+        {detail.packages.length > 0 && <span>{detail.packages.length - open} fixed, {open} still open</span>}
       </div>
       {detail.title && <p><b>{detail.title}</b></p>}
       {detail.description && <p>{detail.description}</p>}
-      {/* Inside the browser the list is capped: a kernel CVE can span thousands of package fixes. */}
+      {/* Inside the browser the list is capped: a kernel CVE can span thousands of packages. */}
       <div className="table-wrap" style={embedded ? { maxHeight: 340, overflowY: 'auto' } : undefined}>
         <table className="data">
-          <caption className="sr-only">Fixes by distribution</caption>
-          <thead><tr><th>Distribution</th><th>Release</th><th>Package</th><th>Advisory</th><th>Fixed</th><th className="num">Days after publication</th></tr></thead>
+          <caption className="sr-only">Affected packages by distribution</caption>
+          <thead><tr><th>Distribution</th><th>Release</th><th>Package</th><th>Advisory</th><th>Status</th><th className="num">Days after publication</th></tr></thead>
           <tbody>
-            {detail.fixes.map((f, i) => (
-              <tr key={i}>
-                <td><span className="chip" style={{ ['--c' as string]: distroColor(f.distro), border: 0, padding: 0, cursor: 'default' }}><i />{name(f.distro)}</span></td>
-                <td>{f.ecosystem}</td><td>{f.package}</td><td>{f.advisory_id}</td><td>{date(f.fix_time)}</td>
-                <td className="num">{f.fix_time_trusted ? days(f.ttr_days) : <span title="This record's date is not a remediation date">–</span>}</td>
+            {detail.packages.map((p, i) => (
+              <tr key={i} style={p.status === 'open' ? { color: 'var(--ink-2)' } : undefined}>
+                <td><span className="chip" style={{ ['--c' as string]: distroColor(p.distro), border: 0, padding: 0, cursor: 'default' }}><i />{name(p.distro)}</span></td>
+                <td>{p.ecosystem || '–'}</td><td>{p.package || <span className="more">not assigned to a package</span>}</td><td>{p.advisory_id || '–'}</td>
+                <td title={p.state_note || undefined}>{statusText(p)}{p.status === 'open' && !p.reported && <span className="more"> · not reported by scanners</span>}</td>
+                <td className="num" title={p.status === 'fixed' && p.days == null ? 'This feed gives no real date for the fix' : undefined}>{daysText(p)}</td>
               </tr>
             ))}
-            {detail.open.map((o, i) => (
-              <tr key={'o' + i} style={{ color: 'var(--ink-3)' }}>
-                <td><span className="chip" style={{ ['--c' as string]: distroColor(o.distro), border: 0, padding: 0, cursor: 'default' }}><i />{name(o.distro)}</span></td>
-                <td>{o.ecosystem}</td><td>{o.package}</td><td>{o.advisory_id}</td>
-                <td title={o.state_note || undefined}>{o.state ? `not fixed: ${openStateLabel[o.state].toLowerCase()}` : 'not fixed'}</td><td className="num">–</td>
-              </tr>
-            ))}
-            {detail.fixes.length + detail.open.length === 0 && <tr><td colSpan={6} style={{ color: 'var(--ink-3)' }}>No tracked distribution lists this CVE.</td></tr>}
+            {detail.packages.length === 0 && <tr><td colSpan={6} style={{ color: 'var(--ink-3)' }}>No tracked distribution lists a package as affected by this CVE.</td></tr>}
           </tbody>
         </table>
       </div>

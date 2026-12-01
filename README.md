@@ -1,10 +1,12 @@
 # vulnviz
 
-Analyse and compare how Linux distributions remediate CVEs: fixes shipped per
-month by severity, time from CVE publication to fix, how that time is
-distributed, and what is still open. Data comes from the CVE Program's record
-list (cve.org) and each distribution's OSV advisory feed. It runs as a
-multi-service Kubernetes app backed by PostgreSQL.
+Analyse and compare how Linux distributions remediate CVEs. It starts from the
+CVE Program's record list (cve.org) and asks one question of every CVE in it:
+which packages does each distribution list as affected, has each of them been
+fixed, and how long after the CVE's publication? What is still unfixed counts
+against a distribution's time to fix instead of being left out of it. The
+distributions' side of the data comes from their OSV advisory feeds. It runs as
+a multi-service Kubernetes app backed by PostgreSQL.
 
 ```
                  ┌────────────────────────┐   ┌─────────────────────────────────┐
@@ -21,28 +23,37 @@ multi-service Kubernetes app backed by PostgreSQL.
 
 | View | Question it answers | Source tables |
 |---|---|---|
-| Hero ranking | Median (and p90) days to fix a CVE per distribution for the selected range and severity, and the share already fixed when the CVE was published | `fact_fixes_cve` / `fact_fixes_pkg` |
-| Fixes per month | How many CVEs (or package fixes) each distribution shipped, stacked by severity, as small multiples | `agg_monthly` or live |
-| Time to remediate by month | Median / p25 / p75 / p90 / mean days to fix, one line per distribution | `agg_monthly` or live |
-| How long fixes take | Share of fixes landing within 1 day, 1 week, 30 days, 90 days, 1 year, longer | live |
-| Open CVEs right now | Unfixed CVEs per distribution by age and by severity, and for Debian by the status its tracker gives (no advisory planned, postponed, ignored, not yet analysed ...) | `fact_open` |
+| Hero ranking | Median days to fix an affected package (or a CVE) per distribution, for CVEs published in the selected range, with the share still open | `fact_cve_pkg` / `fact_cve` |
+| Affected by CVE month | What became of the CVEs published each month: how many affected packages are fixed and how many still open, or the same split by severity, as small multiples | same |
+| Time to fix by CVE month | Median / p25 / p75 / p90 / mean days to fix for the CVEs published each month, one line per distribution | same |
+| How long fixes took, and what is still open | Share fixed before publication, within 1 day, 1 week, 30 days, 90 days, 1 year, longer; fixed with no date; still open | same |
+| Open right now | Everything unfixed today, whenever its CVE was published: by age, by severity, and by the status the distribution gives it (Debian: no advisory planned, postponed, ignored ...; Chainguard: waiting for an upstream fix, fix not planned ...) | same |
 | CVEs published per month | The upstream volume everyone is working against, by severity | `agg_cves_monthly` |
-| Browse CVEs | Which CVEs are behind a number: every CVE a distribution fixed or still lists, narrowed by days to fix or days open, severity, package or CVE ID. For example, the CVEs Debian took 90 days or more to fix, or the ones Ubuntu has had open for over a year | `fact_fixes_cve` / `fact_fixes_pkg`, `fact_open` |
-| CVE lookup | One CVE: when each distribution fixed it, where it is still open | `cves`, facts |
+| Browse CVEs | What is behind a number: every package (or CVE) a distribution lists as affected, fixed or open, narrowed by days to fix or days open, severity, status, package or CVE ID. For example, the CVEs Debian took 90 days or more to fix, or the ones Ubuntu has had open for over a year | same |
+| CVE lookup | One CVE: every package each distribution lists as affected, whether it is fixed, and how long that took | `cves`, `fact_cve_pkg` |
 | How each feed is read | The rule applied to each feed and the counts it produced | `distros`, `ingest_runs` |
 
-Filters (date range, distributions, severity, release/ecosystem, CVE scope,
-unit, month basis) live in the URL and scope every chart. Every chart has a
-table view and tooltips; dark mode follows the OS.
+Filters (CVE publication date range, distributions, severity, release/ecosystem,
+unit) live in the URL and scope every chart. Every chart has a table view and
+tooltips; dark mode follows the OS.
 
-Selecting a bar in "Fixes per month", "How long fixes take" or "Open CVEs
-right now" opens the browser on the CVEs that bar counted, and the list always
+The date range is always a range of CVE publication dates. Everything follows
+the CVEs published in it, so a fix counts in the month its CVE was published,
+not the month it shipped, and an unfixed package counts in the same place.
+
+The unit is either the **affected package** (the default: one CVE in one
+package in one release, which is what a scanner reports) or the **CVE** (once
+per distribution: fixed once every affected package has a fix, open until
+then, and as slow as its slowest package).
+
+Selecting a bar in "Affected by CVE month", "How long fixes took" or "Open
+right now" opens the browser on what that bar counted, and the list always
 totals to the bar. The browser's own state (status, distribution, severity,
 days range, search, sort, page) is kept in the URL as `b_*` parameters, so a
 list can be shared like any other view. It narrows the page-wide filters and
-follows the same rules as the charts: fixed CVEs are scoped by the date range,
-open CVEs are a snapshot the date range does not apply to, and only fixes with
-a real fix date have a duration to filter on.
+follows the same rules as the charts: a list opened from a time-to-fix chart
+holds CVEs published in the date range and only what a scanner reports, and a
+list opened from "Open right now" holds everything open whatever its date.
 
 ## Data sources
 
@@ -73,7 +84,7 @@ inspecting the data (November 2026):
 
 | Distribution | Fix time | Timed records | Why |
 |---|---|---|---|
-| Chainguard | per-component `latest_event_timestamp` where status is `fixed` | all CGA | Exact event time; `published` is when the advisory was opened. Wolfi duplicates of each advisory are dropped. |
+| Chainguard | per-component `latest_event_timestamp` where status is `fixed` | all CGA with a fix | Exact event time; `published` is when the advisory was opened. Wolfi duplicates of each advisory are dropped, and so are false-positive determinations (see below). |
 | Red Hat | advisory `published` | errata whose published year matches the year in the ID | Errata up to 2023 were backfilled into the OSV feed in September 2024 with that date as `published`. |
 | Ubuntu | advisory `published` | USN, LSN | UBUNTU-CVE tracker records carry the CVE's own date. |
 | Debian | advisory `published`; for a fix with no advisory, the date its fixed version was uploaded | DSA, DLA, DTSA, and DEBIAN-CVE tracker records whose fixed version can be dated | DEBIAN-CVE tracker records carry the CVE's own date, and most Debian fixes have no advisory. See below. |
@@ -81,9 +92,33 @@ inspecting the data (November 2026):
 | Docker Hardened Images | advisory `published` | none | The feed began on 9 November 2026 and `published` is when a record entered it, a median of about 90 days after the CVE's publication for records that list a fix. Fixes carry no timestamp of their own. |
 | Alpine | advisory `published` | none | secdb has no dates; OSV records carry the CVE's date. |
 
-Untimed records still count towards "CVEs with a fix", release coverage, the
-backlog and the by-CVE-month views; they are excluded wherever a duration is
-computed. The per-distribution notes on the dashboard repeat this.
+A fix without a real date is still a fix: it counts as fixed everywhere, and
+only its duration is unknown (see "Time to fix" below for how the statistics
+treat it). The per-distribution notes on the dashboard repeat this.
+
+### What counts as affected, fixed and open
+
+- **Affected**: the feed lists the package under a CVE that cve.org has
+  published. CVEs that are reserved, rejected or missing from the CVE list are
+  left out, because time to fix is measured from the CVE's publication.
+- **Not affected**: Chainguard records a false-positive determination as
+  "introduced 0, fixed 0". That is an empty range, not a fix, so the package
+  is dropped: it is neither a fix nor an open CVE. (Before this rule those
+  entries, about a fifth of Chainguard's "fixed" packages, were counted as
+  fixes dated at the moment the advisory was opened.)
+- **Fixed**: an advisory lists a fixed version for the package. The earliest
+  such advisory wins, a dated one before an undated one.
+- **Open**: the feed lists the package as affected with no fixed version and
+  no other advisory fixes it. This is what a vulnerability scanner reading the
+  feed reports, with two exceptions that are kept apart (`scanner_visible` is
+  false): CVEs Debian's tracker has not analysed, which belong to no package,
+  and tracker entries marked `undetermined`, which both Grype and Trivy skip.
+  Those appear under "Open right now" with their own status but take no part
+  in time to fix.
+- **Feeds that cannot show anything open**: Red Hat's OSV feed lists shipped
+  errata only. Its time to fix therefore rests on its fixes alone and is not
+  comparable with feeds that list unfixed CVEs. Loading Red Hat's CSAF VEX
+  data, which does state what is unfixed, would close that gap.
 
 ### Debian fixes without an advisory
 
@@ -111,8 +146,8 @@ load) dates those fixes and stores the result in `fix_dates`:
 
 For one release and package a DSA or DLA date is preferred over an upload
 date, because it is when the fix was announced as available; where both exist
-they fall within a day of each other for 97% of DSAs since 2023. Across
-releases the earliest fix wins, as for every distribution.
+they fall within a day of each other for 97% of DSAs since 2023. Each release
+is a fact of its own; in CVE mode a CVE is as slow as its slowest release.
 
 Only released versions of Debian are counted. The testing release is fed from
 unstable, where most fixes land first, so counting it would measure unstable
@@ -121,28 +156,37 @@ reads the current stable version from the archive's Release file at every
 load and drops any release numbered above it from the fixes, the timings and
 the backlog; the next release is counted from the day it becomes stable. A
 stable release that already carried a fixed version when it was released is
-still dated by that version's original upload, which is why many CVEs count
-as already fixed at publication. Select a release in the filter bar to
-measure one on its own.
+still dated by that version's original upload, which is why many of Debian's
+packages count as fixed before publication (zero days). Select a release in
+the filter bar to measure one on its own.
 
-### Debian CVEs that are not fixed
+### Why a CVE is still open
 
-The OSV feed lists a CVE that Debian has decided not to issue an advisory for
-as a plain open entry, and leaves out a CVE nobody has triaged, because it has
-no package yet. `ingest triage` (run after every Debian load) reads Debian's
-own tracker for both and stores them in `triage`:
+Two distributions say why an unfixed package is unfixed, and the status is
+kept with the fact (`state`):
 
-- Every open entry for a released version gets its status: `no-dsa` (no
-  advisory planned, typically "Minor issue"), `postponed`, `ignored`,
-  `undetermined` (not yet established whether the release is affected),
-  `end-of-life` or `unimportant`. These CVEs were already counted as open;
-  the status says why they still are.
-- CVEs the tracker lists as "TODO: check" with no package and no verdict are
-  added to Debian's open CVEs as `unanalysed`, with no release or package.
-  Most CVEs Debian triages turn out not to concern it (about three in four are
-  marked NOT-FOR-US), so many of these will leave the list once someone looks
-  at them. They can be told apart by status in the backlog chart and the
-  browser.
+- **Debian.** The OSV feed lists a CVE that Debian has decided not to issue an
+  advisory for as a plain open entry, and leaves out a CVE nobody has triaged,
+  because it has no package yet. `ingest triage` (run after every Debian load)
+  reads Debian's own tracker for both and stores them in `triage`. Every open
+  entry for a released version gets its status: `no-dsa` (no advisory planned,
+  typically "Minor issue"), `postponed`, `ignored`, `end-of-life`,
+  `unimportant`, or `undetermined` (not yet established whether the release is
+  affected). CVEs the tracker lists as "TODO: check" with no package and no
+  verdict are added as `unanalysed`, with no release or package. Most CVEs
+  Debian triages turn out not to concern it (about three in four are marked
+  NOT-FOR-US), so many of these will leave the list once someone looks at
+  them.
+- **Chainguard.** Each unfixed package carries the status of its advisory's
+  latest event: `detected` (a scanner found it, not yet assessed), `confirmed`
+  (assessed as affected, no fix yet), `pending-upstream` (the upstream project
+  has no fix to take) or `no-fix-planned`.
+
+All of these are reported by scanners except `unanalysed` and `undetermined`.
+The other feeds list what is open without saying why. Ubuntu's in particular
+lists a source package in every release as affected until it is fixed,
+including kernel flavours and releases that no longer receive updates, so its
+open count is very large.
 
 Other conventions:
 
@@ -153,40 +197,47 @@ Other conventions:
   while the tracker record does; else "unrated". Debian's "not yet assigned"
   and "end-of-life" urgencies are not ratings and count as unrated. Scores
   from vectors without a numeric score are computed (CVSS 3.x and 2.0).
-- **A CVE counts as fixed** for a distribution the first time any advisory
-  lists a `fixed` version for it. "CVEs" mode counts it once per distribution;
-  "Package fixes" mode counts it once per package per release.
-- **Time to remediate** is `first fix time − CVE datePublished` in days, for
-  fixes shipped on or after publication. A fix that shipped before the CVE
-  record was published is not a response to it, so it is counted as "already
-  fixed" (the hero's percentage, the "before publication" bar under "How long
-  fixes take", `before_publication` in the API) and left out of the median,
-  mean and percentiles. How many there are depends on what a feed dates:
-  Debian's upload dates show that over half of its recent fixes, mostly in the
-  kernel, were in the archive before the CVE was published, while a feed that
-  dates the advisory can rarely show a fix earlier than the CVE.
-- **CVE scope.** "CVEs published in range" (default) measures responsiveness
-  to new CVEs. "Any CVE age" includes fixes for decade-old CVEs that land when a
-  package is first added, which inflates medians (Chainguard January 2025 is
-  a visible example).
-- **Open CVEs** are (distribution, CVE, release, package) combinations with an
-  advisory but no fixed version and no fix elsewhere for the same combination.
-  Red Hat's OSV feed lists shipped errata only, so it has no backlog here.
-- **Status of an open CVE** is what the distribution's own tracker says about
-  it, where the distribution has one loaded (Debian): not yet analysed,
-  undetermined, no advisory planned, postponed, ignored, end of life,
-  unimportant, or nothing. A CVE open in several releases or packages is
-  shown under the least settled of their statuses, in that order with
-  "nothing recorded" first.
+- **Time to fix** runs from the CVE's `datePublished` to the fix. A fix that
+  shipped before the CVE was published counts as zero days: no scanner ever
+  reported it. How many of those a feed shows depends on what it dates:
+  Debian's upload dates show that many of its fixes, mostly in the kernel, were
+  in the archive before the CVE was published, while a feed that dates the
+  advisory can rarely show a fix earlier than the CVE.
+- **Open packages count against time to fix.** The median and percentiles are
+  read off a survival curve (Kaplan-Meier, `internal/api/survival.go`): for
+  each number of days after publication, the share of affected packages still
+  unfixed. A package that is open today counts as unfixed for every day of its
+  age and says nothing about later days. So the median is the day by which
+  half were fixed; an open package can only hold a figure up, never bring it
+  down; and when half have not been fixed at any age the data reaches there is
+  no median yet ("not reached"). Averaging the fixes alone would reward
+  leaving CVEs open, and adding each open CVE's age to the average would let
+  one published last week pull the figure down. The mean is the area under the
+  curve: the average days unfixed, with open packages counted up to their age.
+- **Fixes without a date** cannot be placed on the curve. Where a feed dates
+  only some of its fixes (Ubuntu's, where only USN and LSN notices are dated;
+  Red Hat's for backfilled errata), each dated fix stands for the undated ones
+  too, which assumes they took as long. The share that is dated is shown
+  beside the figure, and the smaller it is the less the figure can be relied
+  on. A feed with no dated fix at all (Echo, Docker Hardened Images) has no
+  time-to-fix figure, only counts of what is fixed and what is open.
+- **Open right now** is everything unfixed as of the last rebuild, whenever
+  its CVE was published. Days open run from the CVE's publication to that
+  rebuild.
+- **Status of an open CVE** is what the distribution itself says about it (see
+  "Why a CVE is still open"), or nothing. In CVE mode a CVE open in several
+  releases or packages is shown under the least settled status a scanner
+  reports, with "nothing recorded" first.
 
 ## Repository layout
 
 ```
 cmd/api            REST API server
 cmd/ingest         ingestion CLI (cve | advisories | sync | fix-dates | triage | aggregate | all | migrate)
+internal/facts     what the fact builder and the API share: statuses, scanner visibility, the CVE roll-up
 internal/cve       CVE 5.x parsing            internal/osv      OSV parsing + distro rules
 internal/cvss      CVSS scoring/buckets       internal/ingest   fetch, zip streaming, COPY loaders, fix-date lookup
-internal/aggregate fact and roll-up rebuild    internal/api      handlers, queries, response cache
+internal/aggregate fact table rebuild          internal/api      handlers, queries, survival estimate, response cache
 internal/debian    dpkg version ordering; snapshot archive, changelog and security tracker parsing
 internal/db        connection + embedded SQL migrations
 configs/sources.yaml   feeds and per-distro rules (copied into deploy/k8s/base for kustomize)
@@ -242,6 +293,12 @@ The base kustomization creates:
 - `vulnviz-ingest-bootstrap` Job (full load) and two CronJobs: a daily full reload at 03:30 and a six-hourly incremental sync for feeds with an index
 - a ConfigMap with `sources.yaml` and a Secret with the database credentials (replace the generated secret in your overlay)
 
+Upgrading across a change to the derived tables (migration `0007` replaced
+them) leaves the charts empty until the next ingest run rebuilds them, and
+rows loaded by an older parser are only corrected by a full load. Run one
+after such an upgrade rather than waiting for 03:30:
+`kubectl -n vulnviz create job --from=cronjob/vulnviz-ingest-daily vulnviz-reload`.
+
 All pods run as non-root with a read-only root filesystem and dropped
 capabilities; the namespace enforces the `restricted` Pod Security Standard.
 `deploy/k8s/overlays/prod` is the template for a real cluster: set the
@@ -254,23 +311,23 @@ corporate proxy.
 ## API
 
 All analytics endpoints share these query parameters: `distros` (comma list),
-`from`/`to` (`YYYY-MM`, inclusive), `severity` (comma list of
-critical|high|medium|low|none|unknown, or omit for each / `all` for a single
-aggregate), `unit` (`cve`|`package`), `basis` (`fix_month`|`cve_month`),
-`ecosystem` (exact release, or prefix with `*`), `scope` (`recent`|`all`).
+`from`/`to` (`YYYY-MM`, inclusive: a range of CVE publication months),
+`severity` (comma list of critical|high|medium|low|none|unknown, or omit for
+each / `all` for a single aggregate), `unit` (`package` (default) | `cve`),
+`ecosystem` (exact release, or prefix with `*`).
 
 | Endpoint | Returns |
 |---|---|
 | `GET /api/v1/distros` | distributions with rules, counts and last ingest |
-| `GET /api/v1/fixes/monthly` | `{distro, month, severity, fixes}` |
-| `GET /api/v1/mttr/monthly` | `{distro, month, severity, n, before_publication, median, mean, p25, p75, p90}`; `n` counts every dated fix, the statistics cover the `n − before_publication` shipped on or after publication |
-| `GET /api/v1/mttr/summary` | the same without month, for the whole range |
-| `GET /api/v1/mttr/distribution` | fix-time histogram buckets per distribution, each with its `min_days`/`max_days` |
-| `GET /api/v1/backlog` | open CVEs per distribution × severity × age bucket × tracker `state`, each with its `min_days`/`max_days` |
+| `GET /api/v1/affected/monthly` | `{distro, month, severity, fixed, open}` by month of CVE publication |
+| `GET /api/v1/mttr/monthly` | `{distro, month, severity, affected, fixed, dated, open, before_publication, median, mean, p25, p75, p90, horizon}`. `affected = fixed + open`; `dated` fixes carry a real date and `before_publication` of them shipped before the CVE was published. A percentile is `null` when that share has not been fixed yet, and every statistic is `null` when no fix is dated. `horizon` is the longest any package was followed, in days |
+| `GET /api/v1/mttr/summary` | the same without month, for the whole range, per severity and for all of them |
+| `GET /api/v1/mttr/distribution` | outcome buckets per distribution: dated fixes by days (each with `min_days`/`max_days`), fixes with no date (`undated`), and what is still open (`status: "open"`) |
+| `GET /api/v1/backlog` | what is open now, whatever its CVE's date: per distribution × severity × age bucket × `state`, each with `min_days`/`max_days` and `reported` (false for statuses a scanner does not report). Ignores `from`/`to` |
 | `GET /api/v1/cves/monthly` | CVEs published per month by severity |
-| `GET /api/v1/records` | one page of the CVEs behind the charts: `{rows, total, limit, offset}` |
-| `GET /api/v1/ecosystems?distro=` | releases/ecosystems with fix counts |
-| `GET /api/v1/cve/{id}` | CVE detail with per-distribution fixes and open packages |
+| `GET /api/v1/records` | one page of what is behind the charts: `{rows, total, limit, offset}` |
+| `GET /api/v1/ecosystems?distro=` | releases/ecosystems with the number of affected packages |
+| `GET /api/v1/cve/{id}` | CVE detail with `packages`: every package each distribution lists as affected, its `status`, `fix_time`, `days` and `state` |
 | `GET /api/v1/status` | dataset counts and recent ingest runs |
 | `GET /healthz`, `GET /readyz` | liveness, readiness |
 
@@ -278,20 +335,23 @@ aggregate), `unit` (`cve`|`package`), `basis` (`fix_month`|`cve_month`),
 
 | Parameter | Meaning |
 |---|---|
-| `status` | `fixed` (default) or `open`. Open records ignore `from`/`to`, `basis` and `scope`, as the backlog does |
-| `min_days`, `max_days` | days from the CVE's publication to the fix, or to now when open; `min_days` is inclusive, `max_days` exclusive. For fixed records this keeps only fixes with a real fix date |
-| `undated` | `true` for CVEs with no publication date (the backlog's "no CVE date" bucket) |
-| `state` | open only: one tracker status (`unanalysed`, `undetermined`, `no-dsa`, `postponed`, `ignored`, `end-of-life`, `unimportant`), or `none` for CVEs with no status |
-| `month` | one `YYYY-MM` of the range, on the same `basis` as the charts; fixed records only |
+| `status` | `fixed` (default), `open` or `all` |
+| `scope` | `range` (default): CVEs published in `from`/`to`. `all`: CVEs published at any time, as the backlog counts |
+| `reported` | `true` keeps only what a vulnerability scanner reports, as the time-to-fix charts count |
+| `min_days`, `max_days` | days from the CVE's publication to the fix (negative when the fix came first), or to the last rebuild when open; `min_days` is inclusive, `max_days` exclusive. A fix with no date never matches |
+| `undated` | `true` for fixes with no date; fixed records only |
+| `state` | open only: one status (`unanalysed`, `undetermined`, `detected`, `confirmed`, `pending-upstream`, `no-dsa`, `postponed`, `no-fix-planned`, `ignored`, `end-of-life`, `unimportant`), or `none` for no status |
+| `month` | one `YYYY-MM` of CVE publication |
 | `q` | a CVE ID (exact once complete, a prefix before that) or part of a package name |
 | `sort`, `order` | `days` (default), `published`, `fixed` or `severity`; `desc` (default) or `asc` |
 | `limit`, `offset` | page size (default 50, at most 200) and start |
 
-With `unit=cve` a row is one CVE for one distribution, with the number of
-distinct packages behind it and the first three names; with `unit=package` a
-row is one package in one release. The bucket bounds returned by
-`/mttr/distribution` and `/backlog` can be passed straight back as
-`min_days`/`max_days`, which is how the dashboard's bars open their lists.
+With `unit=package` a row is one package in one release; with `unit=cve` a row
+is one CVE for one distribution, with the number of distinct packages behind
+it (the unfixed ones when it is open) and the first three names. The bucket
+bounds returned by `/mttr/distribution` and `/backlog` can be passed straight
+back as `min_days`/`max_days`, which is how the dashboard's bars open their
+lists.
 
 Responses are cached in memory until the next successful ingest run.
 
@@ -306,15 +366,36 @@ Responses are cached in memory until the next successful ingest run.
 - Marks are thin (≤24 px bars, 2 px lines), neighbours are separated by a
   2 px surface gap rather than strokes, and every chart has a legend, a
   tooltip listing every series at the hovered X, and a table view.
-- No dual axes anywhere; the schema's roll-ups make the default views cheap
-  and the live fact queries keep filtered views under a second or two.
+- Fixed against still open uses the two ends of that same ramp, so the darker
+  mark is always the worse outcome (in dark mode, the brighter one).
+- No dual axes anywhere; the pre-grouped `agg_outcomes` rows make the default
+  views cheap and the live fact queries keep release-filtered views under a
+  second.
 
 ## Known limitations
 
 - Severity for older CVEs is often "unrated" because cve.org records before
   2016 rarely carry CVSS and CISA's enrichment covers 2023 onwards. NVD could
   be added as a further severity source.
-- Docker Hardened Images has no time-to-remediate figures because its feed
+- Red Hat cannot be compared like for like: its OSV feed lists shipped errata
+  only, so it has no open packages to count against it. Its CSAF VEX files
+  state what is affected and unfixed and could be loaded for that.
+- Counting per affected package weights CVEs by how many packages they touch.
+  A kernel CVE is one row per kernel flavour per release in Ubuntu's feed and
+  one per binary package per product stream in Red Hat's, so kernel CVEs
+  dominate those two. Ubuntu's feed also keeps flavours and releases that no
+  longer get updates listed as affected, without the tracker's "ignored"
+  marking, which is most of its open count. Count by CVE, or select a release,
+  to see past that.
+- The time-to-fix statistics assume an open package will be fixed at the rate
+  older ones were (it counts as unfixed up to its age and is silent after
+  that), and that fixes without a date took as long as dated ones. Where few
+  fixes are dated, or most packages are never fixed, read the open share and
+  the outcome chart rather than the median.
+- Chainguard dates a fix by when the advisory recorded it, which is after
+  triage, so it cannot show a fix that was already in the package when the CVE
+  was published the way Debian's upload dates do.
+- Docker Hardened Images has no time-to-fix figures because its feed
   carries no fix dates. Recording when a fix first appears in the feed (on
   each ingest, or from the history of its advisories repository) would date
   fixes from then on.
@@ -322,7 +403,8 @@ Responses are cached in memory until the next successful ingest run.
   it reached users of a suite: a stable update sits in proposed-updates until
   the next point release unless it went out through the security archive.
 - Only Debian's fixes without an advisory are dated this way. Ubuntu's
-  UBUNTU-CVE tracker records have the same gap and stay untimed.
+  UBUNTU-CVE tracker records have the same gap: about a quarter of Ubuntu's
+  fixed packages have no date.
 - Incremental sync does not detect deletions from an index; the daily full
   reload handles those.
 - The CVE loader always takes the full nightly archive; the hourly delta

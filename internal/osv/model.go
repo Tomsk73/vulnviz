@@ -56,6 +56,23 @@ type Package struct {
 	Introduced string
 	Fixed      string
 	FixTime    *time.Time // component-level fix event when the distro records one
+	State      string     // why it is unfixed, when the feed says; see componentStates
+}
+
+// notAffected is the fixed version a feed gives a package it has found not
+// to be affected at all: "introduced 0, fixed 0" is an empty range. Chainguard
+// records its false-positive determinations this way. Such a package was
+// never vulnerable, so it is neither a fix nor an open CVE.
+const notAffected = "0"
+
+// componentStates maps the status of an advisory's latest event, as
+// Chainguard's feed records it for each package, to the state of an unfixed
+// package, least settled first (the order of facts.OpenStates).
+var componentStates = []struct{ status, state string }{
+	{"detection", "detected"},                    // a scanner found it; not yet assessed
+	{"true_positive_determination", "confirmed"}, // assessed as affected; no fix yet
+	{"pending_upstream_fix", "pending-upstream"}, // the upstream project has no fix to take
+	{"fix_not_planned", "no-fix-planned"},
 }
 
 // Advisory is the normalised form stored in the database.
@@ -212,12 +229,19 @@ func Parse(data []byte, d config.Distro) (*Advisory, error) {
 					}
 				}
 			}
-			if pkgFix != nil && (compFix == nil || pkgFix.Before(*compFix)) {
-				compFix = pkgFix
+		}
+		// Why the package is unfixed, where the feed says: the least settled
+		// status among its components.
+		state := ""
+		for _, cs := range componentStates {
+			for _, c := range spec.Components {
+				if c.Status == cs.status && state == "" {
+					state = cs.state
+				}
 			}
 		}
 		if len(af.Ranges) == 0 {
-			a.Packages = append(a.Packages, Package{Ecosystem: eco, Name: af.Package.Name})
+			a.Packages = append(a.Packages, Package{Ecosystem: eco, Name: af.Package.Name, State: state})
 			continue
 		}
 		for _, r := range af.Ranges {
@@ -230,9 +254,17 @@ func Parse(data []byte, d config.Distro) (*Advisory, error) {
 					p.Fixed = v
 				}
 			}
+			if p.Fixed == notAffected {
+				continue
+			}
 			if p.Fixed != "" {
 				a.HasFix = true
 				p.FixTime = pkgFix
+				if pkgFix != nil && (compFix == nil || pkgFix.Before(*compFix)) {
+					compFix = pkgFix
+				}
+			} else {
+				p.State = state
 			}
 			a.Packages = append(a.Packages, p)
 		}

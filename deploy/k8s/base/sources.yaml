@@ -18,7 +18,12 @@ distros:
     notes: >-
       Advisory published time is when Chainguard opened the advisory; the fix
       timestamp comes from the per-component "fixed" event, which is exact.
-      Wolfi duplicates of each advisory are dropped (ecosystem prefix filter).
+      A package Chainguard has determined not to be affected (a false
+      positive, which the feed records as fixed in version 0) is left out: it
+      is neither a fix nor an open CVE. An unfixed package carries the status
+      of the advisory's latest event: detected, confirmed, waiting for an
+      upstream fix, or fix not planned. Wolfi duplicates of each advisory are
+      dropped (ecosystem prefix filter).
     bulk:
       type: osv_zip
       url: https://osv-vulnerabilities.storage.googleapis.com/Chainguard/all.zip
@@ -37,8 +42,8 @@ distros:
       Echo publishes one OSV record per CVE and package. Its published time
       falls within a day of the CVE's own publication for over 90% of records,
       so it marks when Echo began tracking the CVE rather than when a fix
-      shipped. Echo therefore contributes fix coverage and backlog but is
-      excluded from time-to-remediate statistics.
+      shipped. Its fixes therefore carry no date: Echo shows what is fixed and
+      what is still open, but has no time-to-fix figures.
     bulk:
       type: osv_zip
       url: https://osv-vulnerabilities.storage.googleapis.com/Echo/all.zip
@@ -57,10 +62,9 @@ distros:
       Docker began publishing this OSV feed on 9 November 2026. Published time
       is when a record entered the feed, a median of about 90 days after the
       CVE's publication for records that list a fix, and fixes carry no
-      timestamp of their own. Docker Hardened Images therefore contributes fix
-      coverage and backlog but is excluded from time-to-remediate statistics.
-      CVEs still under investigation are listed as affected, so they count as
-      open.
+      timestamp of their own. Docker Hardened Images therefore shows what is
+      fixed and what is still open, but has no time-to-fix figures. CVEs still
+      under investigation are listed as affected, so they count as open.
     bulk:
       type: osv_zip
       url: https://osv-vulnerabilities.storage.googleapis.com/Docker%20Hardened%20Images/all.zip
@@ -74,8 +78,10 @@ distros:
     notes: >-
       RHSA/RHBA/RHEA errata. Errata up to 2023 were backfilled into the OSV
       feed in September 2024 with that generation date as "published", so a
-      record whose published year differs from the year in its ID is kept but
-      excluded from time-to-remediate statistics.
+      record whose published year differs from the year in its ID is kept as a
+      fix without a date. The feed lists shipped errata only, so nothing is
+      ever listed as open: Red Hat's figures rest on its fixes alone and
+      cannot be set against feeds that also list what is unfixed.
     bulk:
       type: osv_zip
       url: https://osv-vulnerabilities.storage.googleapis.com/Red%20Hat/all.zip
@@ -88,8 +94,11 @@ distros:
     homepage: https://ubuntu.com/security/notices
     notes: >-
       USN and LSN notices carry real publication dates. UBUNTU-CVE tracker
-      records use the CVE's own publication date, so they count towards fix
-      coverage and backlog but not towards time-to-remediate.
+      records use the CVE's own publication date, so a fix only they record
+      has no date. The tracker records list a source package in every release
+      as affected until it is fixed, including kernel flavours and releases
+      that no longer get updates, and do not say which ones Ubuntu has decided
+      not to fix, so all of them count as open.
     bulk:
       type: osv_zip
       url: https://osv-vulnerabilities.storage.googleapis.com/Ubuntu/all.zip
@@ -108,11 +117,12 @@ distros:
       that exact version was never uploaded, by the first upload above it. Only
       released versions of Debian are counted: the testing release, which is
       fed from unstable, is left out of the fixes, the timings and the backlog.
-      A fix whose version the archive has no record of stays untimed. Open CVEs
+      A fix whose version the archive has no record of has no date. Open CVEs
       carry the status Debian's own tracker gives them (no advisory planned,
-      postponed, ignored, undetermined), and CVEs the tracker has not analysed
-      yet are counted as open too, although many of those will turn out not to
-      concern Debian.
+      postponed, ignored, end of life, unimportant). CVEs the tracker has not
+      analysed yet, or has not established to apply to a release, are listed
+      as open but take no part in time to fix, because a vulnerability scanner
+      does not report them.
     bulk:
       type: osv_zip
       url: https://osv-vulnerabilities.storage.googleapis.com/Debian/all.zip
@@ -149,7 +159,7 @@ distros:
     homepage: https://secdb.alpinelinux.org/
     notes: >-
       Alpine's secdb has no advisory dates; OSV records use the CVE publication
-      date, so Alpine contributes fix coverage and backlog only.
+      date, so its fixes carry no date and it has no time-to-fix figures.
     enabled: false
     bulk:
       type: osv_zip

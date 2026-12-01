@@ -11,15 +11,14 @@ import (
 var validSeverities = map[string]bool{"critical": true, "high": true, "medium": true, "low": true, "none": true, "unknown": true, "all": true}
 
 // params are the common query parameters shared by the analytics endpoints.
+// The date range is always a range of CVE publication dates: every figure
+// follows the CVEs published in it, fixed or not.
 type params struct {
 	Distros    []string
 	From, To   time.Time // month boundaries: From inclusive, To exclusive
 	Severities []string  // explicit list; empty means each severity separately
-	Unit       string    // cve | package
-	Basis      string    // fix_month | cve_month
+	Unit       string    // package | cve
 	Ecosystem  string    // exact or prefix (trailing *)
-	Trusted    bool      // restrict counts to trusted fix times
-	Recent     bool      // only CVEs published inside [From, To)
 }
 
 func parseMonth(s string, end bool) (time.Time, error) {
@@ -37,7 +36,7 @@ func parseMonth(s string, end bool) (time.Time, error) {
 
 func parseParams(r *http.Request) (params, error) {
 	q := r.URL.Query()
-	p := params{Unit: "cve", Basis: "fix_month"}
+	p := params{Unit: "package"}
 	if v := q.Get("distros"); v != "" {
 		for _, d := range strings.Split(v, ",") {
 			if d = strings.TrimSpace(d); d != "" {
@@ -78,20 +77,7 @@ func parseParams(r *http.Request) (params, error) {
 		}
 		p.Unit = v
 	}
-	if v := q.Get("basis"); v != "" {
-		if v != "fix_month" && v != "cve_month" {
-			return p, fmt.Errorf("basis must be fix_month or cve_month")
-		}
-		p.Basis = v
-	}
 	p.Ecosystem = strings.TrimSpace(q.Get("ecosystem"))
-	p.Trusted = q.Get("trusted") == "true" || q.Get("trusted") == "1"
-	// Grouping by fix month is only meaningful for records whose date is a
-	// real remediation date; tracker records carry the CVE date instead.
-	if p.Basis == "fix_month" {
-		p.Trusted = true
-	}
-	p.Recent = q.Get("scope") != "all"
 	return p, nil
 }
 

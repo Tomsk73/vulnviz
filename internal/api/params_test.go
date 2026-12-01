@@ -6,7 +6,7 @@ import (
 )
 
 func TestParseParams(t *testing.T) {
-	r := httptest.NewRequest("GET", "/api/v1/fixes/monthly?distros=chainguard,ubuntu&from=2025-01&to=2025-12&severity=critical,high&unit=package&basis=fix_month&ecosystem=Ubuntu:24.04*", nil)
+	r := httptest.NewRequest("GET", "/api/v1/affected/monthly?distros=chainguard,ubuntu&from=2025-01&to=2025-12&severity=critical,high&unit=cve&ecosystem=Ubuntu:24.04*", nil)
 	p, err := parseParams(r)
 	if err != nil {
 		t.Fatal(err)
@@ -14,8 +14,8 @@ func TestParseParams(t *testing.T) {
 	if len(p.Distros) != 2 || p.From.Format("2006-01") != "2025-01" || p.To.Format("2006-01") != "2026-01" {
 		t.Fatalf("range/distros wrong: %+v", p)
 	}
-	if !p.Trusted || !p.Recent || p.Unit != "package" || len(p.Severities) != 2 {
-		t.Fatalf("defaults wrong: %+v", p)
+	if p.Unit != "cve" || len(p.Severities) != 2 {
+		t.Fatalf("unit/severity wrong: %+v", p)
 	}
 	clause, arg := ecosystemClause("ecosystem", p.Ecosystem)
 	if clause != "ecosystem LIKE %s" || arg != `Ubuntu:24.04%` {
@@ -26,9 +26,11 @@ func TestParseParams(t *testing.T) {
 			t.Errorf("expected error for %s", bad)
 		}
 	}
-	r = httptest.NewRequest("GET", "/x?basis=cve_month&scope=all", nil)
-	p, _ = parseParams(r)
-	if p.Trusted || p.Recent {
-		t.Fatalf("cve_month/all should not force trusted or recent: %+v", p)
+	// The unit is the affected package unless CVEs are asked for, and the
+	// switches of the old fix-month views are ignored rather than refused, so
+	// links saved before they went away still open.
+	p, err = parseParams(httptest.NewRequest("GET", "/x?basis=fix_month&scope=all&trusted=true", nil))
+	if err != nil || p.Unit != "package" {
+		t.Fatalf("defaults wrong: %+v %v", p, err)
 	}
 }

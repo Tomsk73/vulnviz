@@ -5,14 +5,16 @@ export type SortKey = 'days' | 'published' | 'fixed' | 'severity'
 
 /** State of the record browser. It narrows the page-wide filters and never widens them. */
 export interface Browse {
-  status: 'fixed' | 'open'
+  status: 'fixed' | 'open' | 'all'
   distro: string           // '' = every selected distribution
   severity: string         // 'all' or one severity
   min: string              // days, inclusive; '' = no lower bound
   max: string              // days, exclusive; '' = no upper bound
-  undated: boolean         // only CVEs that have no publication date
+  undated: boolean         // only fixes that carry no date (fixed only)
   state: string            // one tracker status of an open CVE (see openStates), '' = any (open only)
-  month: string            // one 'YYYY-MM' of the range, '' = the whole range (fixed only)
+  month: string            // one 'YYYY-MM' of CVE publication, '' = the whole range
+  anyDate: boolean         // CVEs published at any time, not only in the date range (what the backlog counts)
+  unreported: boolean      // include open CVEs a scanner does not report (the backlog does; time to fix does not)
   q: string                // CVE ID or package name
   sort: SortKey
   dir: 'asc' | 'desc'
@@ -20,20 +22,21 @@ export interface Browse {
 }
 
 export const browseDefaults: Browse = {
-  status: 'fixed', distro: '', severity: 'all', min: '', max: '', undated: false, state: '', month: '', q: '', sort: 'days', dir: 'desc', page: 0,
+  status: 'fixed', distro: '', severity: 'all', min: '', max: '', undated: false, state: '', month: '', anyDate: false, unreported: false,
+  q: '', sort: 'days', dir: 'desc', page: 0,
 }
 
 /** What a chart hands over when one of its marks is selected. */
 export type Drill = (to: Partial<Browse>) => void
 
 /** The browser's days filter for a chart bucket, whose bounds the API states with the counts. */
-export function bucketRange(r: { min_days: number | null; max_days: number | null; undated?: boolean }): Partial<Browse> {
-  return { min: r.min_days == null ? '' : String(r.min_days), max: r.max_days == null ? '' : String(r.max_days), undated: !!r.undated }
+export function bucketRange(r: { min_days: number | null; max_days: number | null }): Partial<Browse> {
+  return { min: r.min_days == null ? '' : String(r.min_days), max: r.max_days == null ? '' : String(r.max_days) }
 }
 
 const key: Record<keyof Browse, string> = {
   status: 'b_status', distro: 'b_distro', severity: 'b_severity', min: 'b_min', max: 'b_max', undated: 'b_undated', state: 'b_state',
-  month: 'b_month', q: 'b_q', sort: 'b_sort', dir: 'b_dir', page: 'b_page',
+  month: 'b_month', anyDate: 'b_any', unreported: 'b_unreported', q: 'b_q', sort: 'b_sort', dir: 'b_dir', page: 'b_page',
 }
 
 function read(): Browse {
@@ -48,13 +51,15 @@ function read(): Browse {
   }
   const month = q.get(key.month) ?? ''
   return {
-    status: oneOf('status', ['fixed', 'open'] as const, 'fixed'),
+    status: oneOf('status', ['fixed', 'open', 'all'] as const, 'fixed'),
     distro: q.get(key.distro) ?? '',
     severity: q.get(key.severity) ?? 'all',
     min: number('min'), max: number('max'),
     undated: q.get(key.undated) === '1',
     state: oneOf('state', openStates, '' as typeof openStates[number] | ''),
     month: /^\d{4}-\d{2}$/.test(month) ? month : '',
+    anyDate: q.get(key.anyDate) === '1',
+    unreported: q.get(key.unreported) === '1',
     q: q.get(key.q) ?? '',
     sort: oneOf('sort', ['days', 'published', 'fixed', 'severity'] as const, 'days'),
     dir: oneOf('dir', ['asc', 'desc'] as const, 'desc'),

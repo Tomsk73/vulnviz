@@ -1,7 +1,7 @@
 // Series colour follows the entity, never its position in the current filter.
 // Slots are the validated categorical order (see README, "Design notes").
 export const distroSlot: Record<string, number> = {
-  chainguard: 1, ubuntu: 2, debian: 3, redhat: 4, echo: 5, alpine: 6, wolfi: 7,
+  chainguard: 1, ubuntu: 2, debian: 3, redhat: 4, echo: 5, alpine: 6, wolfi: 7, dhi: 8,
 }
 let nextSlot = 8
 export function distroColor(id: string): string {
@@ -16,3 +16,25 @@ export const severityLabel: Record<string, string> = {
   critical: 'Critical', high: 'High', medium: 'Medium', low: 'Low', none: 'None', unknown: 'Unrated', all: 'All severities',
 }
 export function severityColor(s: string): string { return `var(--sev-${s})` }
+
+/**
+ * What a distribution says about a CVE it has not fixed, least settled first
+ * (the order of facts.OpenStates in the API). Debian's tracker and
+ * Chainguard's feed each supply their own; the API sends '' when the
+ * distribution says nothing, which the filter spells 'none'.
+ */
+export const openStates = ['none', 'unanalysed', 'undetermined', 'detected', 'confirmed', 'pending-upstream', 'no-dsa', 'postponed',
+  'no-fix-planned', 'ignored', 'end-of-life', 'unimportant'] as const
+export const openStateLabel: Record<string, string> = {
+  none: 'No status given', unanalysed: 'Not yet analysed', undetermined: 'Undetermined',
+  detected: 'Detected, not yet assessed', confirmed: 'Confirmed, no fix yet', 'pending-upstream': 'Waiting for an upstream fix',
+  'no-dsa': 'No advisory planned', postponed: 'Postponed', 'no-fix-planned': 'Fix not planned', ignored: 'Ignored',
+  'end-of-life': 'End of life', unimportant: 'Unimportant',
+}
+export const openStateKey = (state: string | undefined): string => state || 'none'
+
+/** Fixed against still open, on the severity ramp's own hue: the darker mark is the worse outcome. */
+export const outcomeSeries = [
+  { key: 'fixed', label: 'Fixed', color: 'var(--sev-low)' },
+  { key: 'open', label: 'Still open', color: 'var(--sev-critical)' },
+] as const

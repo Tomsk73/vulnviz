@@ -1,5 +1,10 @@
-// Package aggregate rebuilds the derived fact tables and monthly roll-ups from
-// the raw CVE and advisory tables.
+// Package aggregate rebuilds the derived fact tables from the raw CVE and
+// advisory tables.
+//
+// The facts follow the CVE list: for every published CVE, each package a
+// distribution lists as affected is one row, either fixed (with the date the
+// fix shipped, where the feed gives a real one) or still open. See
+// internal/facts for the rules the API shares.
 package aggregate
 
 import (
@@ -9,116 +14,141 @@ import (
 	"log/slog"
 	"time"
 
+	"vulnviz/internal/facts"
 	"vulnviz/internal/ingestrun"
 )
 
 // Severity expression shared by the fact builders: the CVE record's own CVSS
-// rating wins, then the distro's stated severity, else unknown.
+// rating wins, then the severity the distro states for the CVE in any of its
+// advisories (distro_cve_severity, joined as ds), else unknown.
 const sevExpr = `CASE WHEN c.severity IS NOT NULL AND c.severity <> 'unknown' THEN c.severity
-                      WHEN a.severity IS NOT NULL AND a.severity <> '' THEN a.severity
+                      WHEN ds.severity IS NOT NULL THEN ds.severity
                       ELSE 'unknown' END`
 const sevSrcExpr = `CASE WHEN c.severity IS NOT NULL AND c.severity <> 'unknown' THEN 'cve'
-                         WHEN a.severity IS NOT NULL AND a.severity <> '' THEN 'distro'
+                         WHEN ds.severity IS NOT NULL THEN 'distro'
                          ELSE 'unknown' END`
+const sevJoin = `LEFT JOIN distro_cve_severity ds ON ds.distro = a.distro AND ds.cve_id = ac.cve_id`
+
+// Only CVEs the CVE list has published take part: time to fix is measured
+// from the CVE's publication, so a CVE that is reserved, rejected or missing
+// from the list has nothing to measure from.
+const cveJoin = `JOIN cves c ON c.id = ac.cve_id AND c.state = 'PUBLISHED' AND c.published IS NOT NULL`
+
+// When a fix shipped. An advisory that is itself dated (a DSA, a Chainguard
+// fixed event) speaks for its packages; otherwise the date the fixed version
+// was uploaded is used when it has been looked up (fix_dates). A fix with
+// neither has no date: the advisory's own date is then something else (the
+// CVE's date, the day the record entered the feed) and is not kept. For one
+// release and package an advisory's date beats an upload date, because it is
+// when the fix was announced as available.
+const fixTimeExpr = `CASE WHEN a.fix_time_trusted THEN COALESCE(p.fix_time, a.fix_time) ELSE fd.shipped_at END`
+
+// Why a package is unfixed: what the distro's tracker says about it (triage,
+// joined as t), else what its own feed says, else nothing.
+const openStateExpr = `COALESCE(t.state, p.state, '')`
+
+// daysSince is the number of days from the CVE's publication to a moment.
+func daysSince(moment string) string {
+	return `ROUND((EXTRACT(EPOCH FROM ` + moment + ` - c.published) / 86400)::numeric, 3)`
+}
+
+const factCols = `distro, cve_id, ecosystem, package, status, scanner_visible, advisory_id, kind, cve_published, fix_time, days,
+                  severity, severity_source, cvss_score, state, state_note`
 
 var steps = []struct {
 	name string
 	sql  string
 }{
-	// External fix times (fix_times) win over the advisory's own date and
-	// count as trusted: a CVE-scoped row first, then a version-scoped one.
-	// A component-level event recorded in the feed itself (p.fix_time) still
-	// takes precedence over both.
-	{"fact_fixes_pkg", `
-		TRUNCATE fact_fixes_pkg;
-		INSERT INTO fact_fixes_pkg (distro, cve_id, ecosystem, package, advisory_id, kind, fix_time, fix_time_trusted,
-		                            fix_time_derived, cve_published, severity, severity_source, cvss_score, ttr_days)
-		SELECT DISTINCT ON (distro, cve_id, ecosystem, package)
-		       distro, cve_id, ecosystem, package, advisory_id, kind, fix_time, trusted, derived,
-		       cve_published, severity, severity_source, cvss_score,
-		       ROUND((EXTRACT(EPOCH FROM fix_time - cve_published) / 86400)::numeric, 3)
-		FROM (
-			SELECT a.distro, ac.cve_id, p.ecosystem, p.package, a.id AS advisory_id, a.kind,
-			       COALESCE(p.fix_time, fc.fix_time, fv.fix_time, a.fix_time) AS fix_time,
-			       CASE WHEN p.fix_time IS NULL AND COALESCE(fc.fix_time, fv.fix_time) IS NOT NULL THEN true
-			            ELSE a.fix_time_trusted END AS trusted,
-			       (p.fix_time IS NULL AND COALESCE(fc.fix_time, fv.fix_time) IS NOT NULL) AS derived,
-			       c.published AS cve_published, ` + sevExpr + ` AS severity, ` + sevSrcExpr + ` AS severity_source,
-			       COALESCE(c.cvss_score, a.cvss_score) AS cvss_score
-			FROM advisories a
-			JOIN advisory_cves ac ON ac.distro = a.distro AND ac.advisory_id = a.id
-			JOIN advisory_packages p ON p.distro = a.distro AND p.advisory_id = a.id
-			LEFT JOIN cves c ON c.id = ac.cve_id
-			LEFT JOIN fix_times fc ON fc.distro = a.distro AND fc.cve_id = ac.cve_id AND fc.ecosystem = p.ecosystem
-			                      AND fc.package = p.package AND fc.fixed = p.fixed AND fc.source <> 'baseline'
-			LEFT JOIN fix_times fv ON fv.distro = a.distro AND fv.cve_id = '' AND fv.ecosystem = p.ecosystem
-			                      AND fv.package = p.package AND fv.fixed = p.fixed AND fv.source <> 'baseline'
-			WHERE a.withdrawn IS NULL AND p.fixed IS NOT NULL
-		) f
-		WHERE fix_time IS NOT NULL
-		ORDER BY distro, cve_id, ecosystem, package, trusted DESC, fix_time;
-		ANALYZE fact_fixes_pkg;`},
-	{"fact_fixes_cve", `
-		TRUNCATE fact_fixes_cve;
-		INSERT INTO fact_fixes_cve (distro, cve_id, advisory_id, kind, fix_time, fix_time_trusted, fix_time_derived, cve_published,
-		                            severity, severity_source, cvss_score, ttr_days, packages)
-		SELECT DISTINCT ON (distro, cve_id) distro, cve_id, advisory_id, kind, fix_time, fix_time_trusted, fix_time_derived, cve_published,
-		       severity, severity_source, cvss_score, ttr_days, count(*) OVER (PARTITION BY distro, cve_id)
-		FROM fact_fixes_pkg
-		ORDER BY distro, cve_id, fix_time_trusted DESC, fix_time;
-		ANALYZE fact_fixes_cve;`},
-	{"fact_open", `
-		TRUNCATE fact_open;
-		INSERT INTO fact_open (distro, cve_id, ecosystem, package, advisory_id, kind, advisory_published, cve_published, severity, cvss_score)
+	{"distro_cve_severity", `
+		TRUNCATE distro_cve_severity;
+		-- One rating per distro and CVE: a scored CVSS vector beats a bare word,
+		-- then the higher rating, so the result does not depend on row order.
+		INSERT INTO distro_cve_severity (distro, cve_id, severity, cvss_score)
+		SELECT DISTINCT ON (ac.distro, ac.cve_id) ac.distro, ac.cve_id, a.severity, a.cvss_score
+		FROM advisory_cves ac
+		JOIN advisories a ON a.distro = ac.distro AND a.id = ac.advisory_id
+		WHERE a.withdrawn IS NULL AND a.severity IS NOT NULL AND a.severity <> ''
+		ORDER BY ac.distro, ac.cve_id, (a.cvss_score IS NOT NULL) DESC, a.cvss_score DESC NULLS LAST,
+		         array_position(ARRAY['critical','high','medium','low','none'], a.severity), a.id;
+		ANALYZE distro_cve_severity;`},
+	{"fact_cve_pkg", `
+		TRUNCATE fact_cve_pkg;
+		-- Fixed packages: the earliest fix of each CVE in each release and
+		-- package, a dated fix before an undated one. "Fixed in version 0" is
+		-- a package found not to be affected, not a fix; the loader drops
+		-- those, and rows loaded before it did are passed over here.
+		INSERT INTO fact_cve_pkg (` + factCols + `)
 		SELECT DISTINCT ON (a.distro, ac.cve_id, p.ecosystem, p.package)
-		       a.distro, ac.cve_id, p.ecosystem, p.package, a.id, a.kind, a.published, c.published,
-		       ` + sevExpr + `, COALESCE(c.cvss_score, a.cvss_score)
+		       a.distro, ac.cve_id, p.ecosystem, p.package, 'fixed', true, a.id, a.kind, c.published,
+		       ` + fixTimeExpr + `, ` + daysSince(fixTimeExpr) + `,
+		       ` + sevExpr + `, ` + sevSrcExpr + `, COALESCE(c.cvss_score, ds.cvss_score), '', NULL
 		FROM advisories a
 		JOIN advisory_cves ac ON ac.distro = a.distro AND ac.advisory_id = a.id
 		JOIN advisory_packages p ON p.distro = a.distro AND p.advisory_id = a.id
-		LEFT JOIN cves c ON c.id = ac.cve_id
+		LEFT JOIN fix_dates fd ON NOT a.fix_time_trusted AND fd.shipped_at IS NOT NULL AND fd.distro = a.distro
+		                      AND fd.package = p.package AND fd.version = p.fixed
+		` + cveJoin + `
+		` + sevJoin + `
+		WHERE a.withdrawn IS NULL AND p.fixed IS NOT NULL AND p.fixed <> '0'
+		ORDER BY a.distro, ac.cve_id, p.ecosystem, p.package, a.fix_time_trusted DESC, ` + fixTimeExpr + ` NULLS LAST, a.id;
+		-- Open packages: listed as affected with no fixed version, and not fixed
+		-- by another advisory. Their age runs to this rebuild. The tracker's
+		-- status says why they are open, and whether a scanner reports them.
+		INSERT INTO fact_cve_pkg (` + factCols + `)
+		SELECT DISTINCT ON (a.distro, ac.cve_id, p.ecosystem, p.package)
+		       a.distro, ac.cve_id, p.ecosystem, p.package, 'open', NOT ` + facts.HiddenSQL(openStateExpr) + `, a.id, a.kind, c.published,
+		       NULL, ` + daysSince(`now()`) + `,
+		       ` + sevExpr + `, ` + sevSrcExpr + `, COALESCE(c.cvss_score, ds.cvss_score), ` + openStateExpr + `, t.note
+		FROM advisories a
+		JOIN advisory_cves ac ON ac.distro = a.distro AND ac.advisory_id = a.id
+		JOIN advisory_packages p ON p.distro = a.distro AND p.advisory_id = a.id
+		` + cveJoin + `
+		` + sevJoin + `
+		LEFT JOIN triage t ON t.distro = a.distro AND t.cve_id = ac.cve_id AND t.ecosystem = p.ecosystem AND t.package = p.package
 		WHERE a.withdrawn IS NULL AND p.fixed IS NULL
-		  AND NOT EXISTS (SELECT 1 FROM fact_fixes_pkg f
+		  AND NOT EXISTS (SELECT 1 FROM fact_cve_pkg f
 		                  WHERE f.distro = a.distro AND f.cve_id = ac.cve_id AND f.ecosystem = p.ecosystem AND f.package = p.package)
-		ORDER BY a.distro, ac.cve_id, p.ecosystem, p.package, a.published;
-		ANALYZE fact_open;`},
-	{"agg_monthly", `
-		TRUNCATE agg_monthly;
-		-- CVE unit, by fix month and by CVE publication month; severity 'all' via grouping sets.
-		INSERT INTO agg_monthly (distro, unit, basis, month, severity, trusted, fixes, ttr_median, ttr_mean, ttr_p25, ttr_p75, ttr_p90)
-		SELECT distro, 'cve', 'fix_month', date_trunc('month', fix_time)::date, COALESCE(severity, 'all'), fix_time_trusted, count(*),
-		       ROUND((percentile_cont(0.5) WITHIN GROUP (ORDER BY ttr_days))::numeric, 2), ROUND(avg(ttr_days)::numeric, 2),
-		       ROUND((percentile_cont(0.25) WITHIN GROUP (ORDER BY ttr_days))::numeric, 2),
-		       ROUND((percentile_cont(0.75) WITHIN GROUP (ORDER BY ttr_days))::numeric, 2),
-		       ROUND((percentile_cont(0.9) WITHIN GROUP (ORDER BY ttr_days))::numeric, 2)
-		FROM fact_fixes_cve
-		GROUP BY distro, date_trunc('month', fix_time), fix_time_trusted, GROUPING SETS ((severity), ());
-		INSERT INTO agg_monthly (distro, unit, basis, month, severity, trusted, fixes, ttr_median, ttr_mean, ttr_p25, ttr_p75, ttr_p90)
-		SELECT distro, 'cve', 'cve_month', date_trunc('month', cve_published)::date, COALESCE(severity, 'all'), fix_time_trusted, count(*),
-		       ROUND((percentile_cont(0.5) WITHIN GROUP (ORDER BY ttr_days))::numeric, 2), ROUND(avg(ttr_days)::numeric, 2),
-		       ROUND((percentile_cont(0.25) WITHIN GROUP (ORDER BY ttr_days))::numeric, 2),
-		       ROUND((percentile_cont(0.75) WITHIN GROUP (ORDER BY ttr_days))::numeric, 2),
-		       ROUND((percentile_cont(0.9) WITHIN GROUP (ORDER BY ttr_days))::numeric, 2)
-		FROM fact_fixes_cve WHERE cve_published IS NOT NULL
-		GROUP BY distro, date_trunc('month', cve_published), fix_time_trusted, GROUPING SETS ((severity), ());
-		-- Package unit (one fix per package per release).
-		INSERT INTO agg_monthly (distro, unit, basis, month, severity, trusted, fixes, ttr_median, ttr_mean, ttr_p25, ttr_p75, ttr_p90)
-		SELECT distro, 'package', 'fix_month', date_trunc('month', fix_time)::date, COALESCE(severity, 'all'), fix_time_trusted, count(*),
-		       ROUND((percentile_cont(0.5) WITHIN GROUP (ORDER BY ttr_days))::numeric, 2), ROUND(avg(ttr_days)::numeric, 2),
-		       ROUND((percentile_cont(0.25) WITHIN GROUP (ORDER BY ttr_days))::numeric, 2),
-		       ROUND((percentile_cont(0.75) WITHIN GROUP (ORDER BY ttr_days))::numeric, 2),
-		       ROUND((percentile_cont(0.9) WITHIN GROUP (ORDER BY ttr_days))::numeric, 2)
-		FROM fact_fixes_pkg
-		GROUP BY distro, date_trunc('month', fix_time), fix_time_trusted, GROUPING SETS ((severity), ());
-		INSERT INTO agg_monthly (distro, unit, basis, month, severity, trusted, fixes, ttr_median, ttr_mean, ttr_p25, ttr_p75, ttr_p90)
-		SELECT distro, 'package', 'cve_month', date_trunc('month', cve_published)::date, COALESCE(severity, 'all'), fix_time_trusted, count(*),
-		       ROUND((percentile_cont(0.5) WITHIN GROUP (ORDER BY ttr_days))::numeric, 2), ROUND(avg(ttr_days)::numeric, 2),
-		       ROUND((percentile_cont(0.25) WITHIN GROUP (ORDER BY ttr_days))::numeric, 2),
-		       ROUND((percentile_cont(0.75) WITHIN GROUP (ORDER BY ttr_days))::numeric, 2),
-		       ROUND((percentile_cont(0.9) WITHIN GROUP (ORDER BY ttr_days))::numeric, 2)
-		FROM fact_fixes_pkg WHERE cve_published IS NOT NULL
-		GROUP BY distro, date_trunc('month', cve_published), fix_time_trusted, GROUPING SETS ((severity), ());
-		ANALYZE agg_monthly;`},
+		ORDER BY a.distro, ac.cve_id, p.ecosystem, p.package, a.published, a.id;
+		-- CVEs the distro's tracker has not analysed: no advisory names them and
+		-- they belong to no package or release yet. They are listed as open, but
+		-- a scanner has nothing to match them to. One that an advisory has
+		-- caught up with is dropped.
+		INSERT INTO fact_cve_pkg (` + factCols + `)
+		SELECT t.distro, t.cve_id, '', '', 'open', false, '', 'TRIAGE', c.published, NULL, ` + daysSince(`now()`) + `,
+		       COALESCE(NULLIF(c.severity, ''), 'unknown'), CASE WHEN c.severity IS NOT NULL AND c.severity NOT IN ('', 'unknown') THEN 'cve' ELSE 'unknown' END,
+		       c.cvss_score, t.state, t.note
+		FROM triage t
+		JOIN cves c ON c.id = t.cve_id AND c.state = 'PUBLISHED' AND c.published IS NOT NULL
+		WHERE t.ecosystem = '' AND t.package = ''
+		  AND NOT EXISTS (SELECT 1 FROM fact_cve_pkg f WHERE f.distro = t.distro AND f.cve_id = t.cve_id);
+		ANALYZE fact_cve_pkg;`},
+	{"fact_cve", `
+		TRUNCATE fact_cve;
+		INSERT INTO fact_cve (distro, cve_id, status, scanner_visible, advisory_id, kind, cve_published, fix_time, days,
+		                      severity, severity_source, cvss_score, state, state_note, packages, open_packages)
+		SELECT distro, cve_id, ` + facts.RollupCols + `
+		FROM fact_cve_pkg GROUP BY distro, cve_id;
+		ANALYZE fact_cve;`},
+	{"agg_outcomes", `
+		TRUNCATE agg_outcomes;
+		INSERT INTO agg_outcomes (unit, distro, month, severity, bucket, t, n)
+		SELECT 'package', o.* FROM (` + fmt.Sprintf(facts.OutcomeRowsSQL, "fact_cve_pkg") + `) o;
+		INSERT INTO agg_outcomes (unit, distro, month, severity, bucket, t, n)
+		SELECT 'cve', o.* FROM (` + fmt.Sprintf(facts.OutcomeRowsSQL, "fact_cve") + `) o;
+		ANALYZE agg_outcomes;`},
+	{"agg_distro", `
+		TRUNCATE agg_distro;
+		INSERT INTO agg_distro (distro, fixed_cves, open_cves, unreported_cves, fixed_packages, dated_packages, open_packages, first_dated_fix, last_dated_fix)
+		SELECT c.distro, c.fixed, c.open, c.unreported, k.fixed, k.dated, k.open, k.first_fix, k.last_fix
+		FROM (SELECT distro, count(*) FILTER (WHERE status = 'fixed') AS fixed,
+		             count(*) FILTER (WHERE status = 'open' AND scanner_visible) AS open,
+		             count(*) FILTER (WHERE status = 'open' AND NOT scanner_visible) AS unreported
+		      FROM fact_cve GROUP BY distro) c
+		JOIN (SELECT distro, count(*) FILTER (WHERE status = 'fixed') AS fixed,
+		             count(*) FILTER (WHERE status = 'fixed' AND fix_time IS NOT NULL) AS dated,
+		             count(*) FILTER (WHERE status = 'open' AND scanner_visible) AS open,
+		             min(fix_time) AS first_fix, max(fix_time) AS last_fix
+		      FROM fact_cve_pkg GROUP BY distro) k ON k.distro = c.distro;`},
 	{"agg_cves_monthly", `
 		TRUNCATE agg_cves_monthly;
 		INSERT INTO agg_cves_monthly (month, severity, cves)

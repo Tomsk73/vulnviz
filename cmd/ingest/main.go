@@ -4,7 +4,8 @@
 //	ingest cve                  full CVE list load (latest cve.org release)
 //	ingest advisories [ids...]  bulk load of every (or the named) distro(s)
 //	ingest sync [ids...]        incremental refresh where the distro has an index feed
-//	ingest fixtimes [ids...]    refresh external fix times (aports history, first-seen)
+//	ingest fix-dates [ids...]   date the fixes of untimed advisories (distros with a fix_dates source)
+//	ingest triage [ids...]      load the tracker's status of unfixed CVEs (distros with a triage source)
 //	ingest aggregate            rebuild fact tables and monthly roll-ups
 //	ingest all                  cve + advisories + aggregate
 //	ingest migrate              apply schema migrations only
@@ -34,7 +35,7 @@ func main() {
 	tempDir := flag.String("temp-dir", envOr("VULNVIZ_TEMP", os.TempDir()), "scratch directory for downloads")
 	skipAgg := flag.Bool("no-aggregate", false, "do not rebuild derived tables after loading")
 	flag.Usage = func() {
-		fmt.Fprintln(os.Stderr, "usage: ingest [flags] <cve|advisories|sync|fixtimes|aggregate|all|migrate> [distro ids...]")
+		fmt.Fprintln(os.Stderr, "usage: ingest [flags] <cve|advisories|sync|fix-dates|triage|aggregate|all|migrate> [distro ids...]")
 		flag.PrintDefaults()
 	}
 	flag.Parse()
@@ -86,11 +87,25 @@ func main() {
 	}
 
 	var failed bool
-	// Fix times derived outside the feed are refreshed after every load of
-	// the distro, so newly listed fixed versions get a time straight away.
-	syncFixTimes := func(d config.Distro) {
-		if err := fixtimes.Sync(ctx, conn, d, *tempDir); err != nil {
-			slog.Error("fix times failed", "distro", d.ID, "err", err)
+	// After a distro's advisories are loaded, fill in what the feed leaves
+	// out: the dates of fixes it does not date, and the tracker's status of the
+	// CVEs it has not fixed.
+	loadTriage := func(d config.Distro) {
+		if d.Triage == nil {
+			return
+		}
+		if _, err := ingest.LoadTriage(ctx, conn, client, d); err != nil {
+			slog.Error("triage load failed", "distro", d.ID, "err", err)
+			failed = true
+		}
+	}
+	afterLoad := func(d config.Distro) {
+		loadTriage(d)
+		if d.FixDates == nil {
+			return
+		}
+		if _, err := ingest.DateFixes(ctx, conn, client, d); err != nil {
+			slog.Error("fix date lookup failed", "distro", d.ID, "err", err)
 			failed = true
 		}
 	}
@@ -109,7 +124,7 @@ func main() {
 				failed = true
 				continue
 			}
-			syncFixTimes(d)
+			afterLoad(d)
 		}
 	case "sync":
 		for _, d := range selected() {
@@ -120,7 +135,7 @@ func main() {
 					failed = true
 					continue
 				}
-				syncFixTimes(d)
+				afterLoad(d)
 				continue
 			}
 			if _, err := ingest.SyncDistroIncremental(ctx, conn, client, d, *workers); err != nil {
@@ -128,11 +143,30 @@ func main() {
 				failed = true
 				continue
 			}
-			syncFixTimes(d)
+			afterLoad(d)
 		}
-	case "fixtimes":
+	case "fix-dates":
 		for _, d := range selected() {
-			syncFixTimes(d)
+			if d.FixDates == nil {
+				if len(args) > 0 {
+					slog.Info("no fix_dates source; nothing to do", "distro", d.ID)
+				}
+				continue
+			}
+			if _, err := ingest.DateFixes(ctx, conn, client, d); err != nil {
+				slog.Error("fix date lookup failed", "distro", d.ID, "err", err)
+				failed = true
+			}
+		}
+	case "triage":
+		for _, d := range selected() {
+			if d.Triage == nil {
+				if len(args) > 0 {
+					slog.Info("no triage source; nothing to do", "distro", d.ID)
+				}
+				continue
+			}
+			loadTriage(d)
 		}
 	case "aggregate":
 		*skipAgg = false
@@ -146,7 +180,7 @@ func main() {
 				failed = true
 				continue
 			}
-			syncFixTimes(d)
+			afterLoad(d)
 		}
 	default:
 		flag.Usage()

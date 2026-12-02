@@ -57,12 +57,26 @@ func (s *Server) Handler() http.Handler {
 		}
 		return s.ecosystems(ctx, d)
 	}))
-	mux.HandleFunc("GET /api/v1/fixes/monthly", s.analytics(func(ctx context.Context, p params) (any, error) { return s.fixesMonthly(ctx, p) }))
-	mux.HandleFunc("GET /api/v1/mttr/monthly", s.analytics(func(ctx context.Context, p params) (any, error) { return s.mttrMonthly(ctx, p) }))
-	mux.HandleFunc("GET /api/v1/mttr/summary", s.analytics(func(ctx context.Context, p params) (any, error) { return s.mttrSummary(ctx, p) }))
+	mux.HandleFunc("GET /api/v1/affected/monthly", s.analytics(func(ctx context.Context, p params) (any, error) { return s.affectedMonthly(ctx, p) }))
+	mux.HandleFunc("GET /api/v1/mttr/monthly", s.analytics(func(ctx context.Context, p params) (any, error) {
+		// One line per distribution: a single severity when one is asked for, otherwise all of them together.
+		return s.timeToFix(ctx, p, true, len(p.Severities) == 0 || (len(p.Severities) == 1 && p.Severities[0] == "all"))
+	}))
+	mux.HandleFunc("GET /api/v1/mttr/summary", s.analytics(func(ctx context.Context, p params) (any, error) { return s.timeToFix(ctx, p, false, false) }))
 	mux.HandleFunc("GET /api/v1/mttr/distribution", s.analytics(func(ctx context.Context, p params) (any, error) { return s.mttrDistribution(ctx, p) }))
 	mux.HandleFunc("GET /api/v1/backlog", s.analytics(func(ctx context.Context, p params) (any, error) { return s.backlog(ctx, p) }))
 	mux.HandleFunc("GET /api/v1/cves/monthly", s.analytics(func(ctx context.Context, p params) (any, error) { return s.cvesMonthly(ctx, p) }))
+	mux.HandleFunc("GET /api/v1/records", s.cachedJSON(func(ctx context.Context, r *http.Request) (any, error) {
+		p, err := parseParams(r)
+		if err != nil {
+			return nil, badRequest(err.Error())
+		}
+		rp, err := parseRecordParams(r)
+		if err != nil {
+			return nil, badRequest(err.Error())
+		}
+		return s.records(ctx, p, rp)
+	}))
 	mux.HandleFunc("GET /api/v1/cve/{id}", s.cachedJSON(func(ctx context.Context, r *http.Request) (any, error) {
 		id := strings.ToUpper(strings.TrimSpace(r.PathValue("id")))
 		d, err := s.cveDetail(ctx, id)
@@ -114,7 +128,7 @@ func (s *Server) analytics(fn func(ctx context.Context, p params) (any, error)) 
 			"rows": v,
 			"params": map[string]any{
 				"distros": p.Distros, "from": p.From.Format("2006-01"), "to": p.To.AddDate(0, -1, 0).Format("2006-01"),
-				"severity": p.Severities, "unit": p.Unit, "basis": p.Basis, "ecosystem": p.Ecosystem, "trusted": p.Trusted, "derived": p.Derived, "scope": map[bool]string{true: "recent", false: "all"}[p.Recent],
+				"severity": p.Severities, "unit": p.Unit, "ecosystem": p.Ecosystem,
 			},
 		}, nil
 	})

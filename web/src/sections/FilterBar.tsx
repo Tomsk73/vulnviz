@@ -6,7 +6,7 @@ import { thisMonth, ymAdd } from '../format'
 
 function EcosystemOptions({ distro }: { distro: DistroInfo }) {
   const { data } = useGet<Ecosystem[]>('/api/v1/ecosystems', { distro: distro.id })
-  const list = useMemo(() => (data ?? []).filter(e => e.fixes >= 50).slice(0, 40), [data])
+  const list = useMemo(() => (data ?? []).filter(e => e.packages >= 50).slice(0, 40), [data])
   if (!list.length) return null
   return (
     <optgroup label={distro.name}>
@@ -30,8 +30,8 @@ export function FilterBar({ f, update, distros }: { f: Filters; update: (p: Part
   return (
     <div className="filters" role="region" aria-label="Filters">
       <label>
-        <span className="sr-only">Date range</span>
-        <select className="select" value={preset} onChange={e => {
+        CVEs published
+        <select className="select" value={preset} aria-label="CVE publication date range" onChange={e => {
           const p = presets.find(x => x.id === e.target.value)
           if (p) update({ from: ymAdd(now, -(p.months - 1)), to: now })
         }}>
@@ -66,17 +66,9 @@ export function FilterBar({ f, update, distros }: { f: Filters; update: (p: Part
         </select>
       </label>
       <span className="spacer" />
-      <span className="seg" role="group" aria-label="CVE scope">
-        <button type="button" aria-pressed={f.scope === 'recent'} onClick={() => update({ scope: 'recent' })} title="Only CVEs published inside the date range">CVEs published in range</button>
-        <button type="button" aria-pressed={f.scope === 'all'} onClick={() => update({ scope: 'all' })} title="Every CVE fixed in the range, however old">Any CVE age</button>
-      </span>
       <span className="seg" role="group" aria-label="Count by">
-        <button type="button" aria-pressed={f.unit === 'cve'} onClick={() => update({ unit: 'cve' })} title="One fix per CVE per distribution">CVEs</button>
-        <button type="button" aria-pressed={f.unit === 'package'} onClick={() => update({ unit: 'package' })} title="One fix per CVE per package per release">Package fixes</button>
-      </span>
-      <span className="seg" role="group" aria-label="Month basis">
-        <button type="button" aria-pressed={f.basis === 'fix_month'} onClick={() => update({ basis: 'fix_month' })} title="Group by the month the fix shipped">By fix month</button>
-        <button type="button" aria-pressed={f.basis === 'cve_month'} onClick={() => update({ basis: 'cve_month' })} title="Group by the month the CVE was published">By CVE month</button>
+        <button type="button" aria-pressed={f.unit === 'package'} onClick={() => update({ unit: 'package' })} title="Each package a CVE affects, once per release: fixed or still open">Affected packages</button>
+        <button type="button" aria-pressed={f.unit === 'cve'} onClick={() => update({ unit: 'cve' })} title="Each CVE once per distribution: fixed once every affected package is, open until then">CVEs</button>
       </span>
     </div>
   )

@@ -56,6 +56,23 @@ type Package struct {
 	Introduced string
 	Fixed      string
 	FixTime    *time.Time // component-level fix event when the distro records one
+	State      string     // why it is unfixed, when the feed says; see componentStates
+}
+
+// notAffected is the fixed version a feed gives a package it has found not
+// to be affected at all: "introduced 0, fixed 0" is an empty range. Chainguard
+// records its false-positive determinations this way. Such a package was
+// never vulnerable, so it is neither a fix nor an open CVE.
+const notAffected = "0"
+
+// componentStates maps the status of an advisory's latest event, as
+// Chainguard's feed records it for each package, to the state of an unfixed
+// package, least settled first (the order of facts.OpenStates).
+var componentStates = []struct{ status, state string }{
+	{"detection", "detected"},                    // a scanner found it; not yet assessed
+	{"true_positive_determination", "confirmed"}, // assessed as affected; no fix yet
+	{"pending_upstream_fix", "pending-upstream"}, // the upstream project has no fix to take
+	{"fix_not_planned", "no-fix-planned"},
 }
 
 // Advisory is the normalised form stored in the database.
@@ -189,6 +206,9 @@ func Parse(data []byte, d config.Distro) (*Advisory, error) {
 		if d.Rules.EcosystemPrefix != "" && !strings.HasPrefix(eco, d.Rules.EcosystemPrefix) {
 			continue
 		}
+		if d.Rules.MaxRelease > 0 && ReleaseNumber(eco) > d.Rules.MaxRelease {
+			continue
+		}
 		var spec componentSpec
 		if len(af.EcoSpec) > 0 {
 			_ = json.Unmarshal(af.EcoSpec, &spec)
@@ -209,12 +229,19 @@ func Parse(data []byte, d config.Distro) (*Advisory, error) {
 					}
 				}
 			}
-			if pkgFix != nil && (compFix == nil || pkgFix.Before(*compFix)) {
-				compFix = pkgFix
+		}
+		// Why the package is unfixed, where the feed says: the least settled
+		// status among its components.
+		state := ""
+		for _, cs := range componentStates {
+			for _, c := range spec.Components {
+				if c.Status == cs.status && state == "" {
+					state = cs.state
+				}
 			}
 		}
 		if len(af.Ranges) == 0 {
-			a.Packages = append(a.Packages, Package{Ecosystem: eco, Name: af.Package.Name})
+			a.Packages = append(a.Packages, Package{Ecosystem: eco, Name: af.Package.Name, State: state})
 			continue
 		}
 		for _, r := range af.Ranges {
@@ -227,9 +254,17 @@ func Parse(data []byte, d config.Distro) (*Advisory, error) {
 					p.Fixed = v
 				}
 			}
+			if p.Fixed == notAffected {
+				continue
+			}
 			if p.Fixed != "" {
 				a.HasFix = true
 				p.FixTime = pkgFix
+				if pkgFix != nil && (compFix == nil || pkgFix.Before(*compFix)) {
+					compFix = pkgFix
+				}
+			} else {
+				p.State = state
 			}
 			a.Packages = append(a.Packages, p)
 		}
@@ -255,6 +290,23 @@ func Parse(data []byte, d config.Distro) (*Advisory, error) {
 		}
 	}
 	return a, nil
+}
+
+// ReleaseNumber returns the major release number in an ecosystem such as
+// "Debian:14" or "Debian:6.0", or 0 when it has none.
+func ReleaseNumber(ecosystem string) int {
+	i := strings.IndexByte(ecosystem, ':')
+	if i < 0 {
+		return 0
+	}
+	n := 0
+	for _, c := range ecosystem[i+1:] {
+		if c < '0' || c > '9' {
+			break
+		}
+		n = n*10 + int(c-'0')
+	}
+	return n
 }
 
 func kindTrusted(kind string, trusted []string) bool {

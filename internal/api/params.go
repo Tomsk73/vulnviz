@@ -11,18 +11,14 @@ import (
 var validSeverities = map[string]bool{"critical": true, "high": true, "medium": true, "low": true, "none": true, "unknown": true, "all": true}
 
 // params are the common query parameters shared by the analytics endpoints.
+// The date range is always a range of CVE publication dates: every figure
+// follows the CVEs published in it, fixed or not.
 type params struct {
 	Distros    []string
 	From, To   time.Time // month boundaries: From inclusive, To exclusive
 	Severities []string  // explicit list; empty means each severity separately
-	Unit       string    // cve | package
-	Basis      string    // fix_month | cve_month
+	Unit       string    // package | cve
 	Ecosystem  string    // exact or prefix (trailing *)
-	Trusted    bool      // restrict counts to trusted fix times
-	Recent     bool      // only CVEs published inside [From, To)
-	// Derived includes fix times vulnviz derived itself (fix_times) rather
-	// than read from the feed. When false they count as untimed.
-	Derived bool
 }
 
 func parseMonth(s string, end bool) (time.Time, error) {
@@ -40,7 +36,7 @@ func parseMonth(s string, end bool) (time.Time, error) {
 
 func parseParams(r *http.Request) (params, error) {
 	q := r.URL.Query()
-	p := params{Unit: "cve", Basis: "fix_month"}
+	p := params{Unit: "package"}
 	if v := q.Get("distros"); v != "" {
 		for _, d := range strings.Split(v, ",") {
 			if d = strings.TrimSpace(d); d != "" {
@@ -81,30 +77,18 @@ func parseParams(r *http.Request) (params, error) {
 		}
 		p.Unit = v
 	}
-	if v := q.Get("basis"); v != "" {
-		if v != "fix_month" && v != "cve_month" {
-			return p, fmt.Errorf("basis must be fix_month or cve_month")
-		}
-		p.Basis = v
-	}
 	p.Ecosystem = strings.TrimSpace(q.Get("ecosystem"))
-	p.Trusted = q.Get("trusted") == "true" || q.Get("trusted") == "1"
-	// Grouping by fix month is only meaningful for records whose date is a
-	// real remediation date; tracker records carry the CVE date instead.
-	if p.Basis == "fix_month" {
-		p.Trusted = true
-	}
-	p.Recent = q.Get("scope") != "all"
-	p.Derived = q.Get("derived") != "false" && q.Get("derived") != "0"
 	return p, nil
 }
+
+// likeEscape makes user text literal inside a LIKE pattern.
+var likeEscape = strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`)
 
 // ecosystemClause returns a SQL predicate on column `col` and its argument.
 func ecosystemClause(col, eco string) (string, any) {
 	if strings.HasSuffix(eco, "*") {
 		prefix := strings.TrimSuffix(eco, "*")
-		esc := strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`).Replace(prefix)
-		return col + " LIKE %s", esc + "%"
+		return col + " LIKE %s", likeEscape.Replace(prefix) + "%"
 	}
 	return col + " = %s", eco
 }

@@ -27,7 +27,9 @@ func Bucket(score float64) string {
 }
 
 // NormalizeSeverity lowercases a vendor-supplied severity word and maps common
-// aliases onto the five buckets used by the app.
+// aliases onto the five buckets used by the app. Words that say no rating has
+// been given (Debian's "not yet assigned", "end-of-life") map to "", not to
+// "none": only a statement that the issue does not matter is a rating.
 func NormalizeSeverity(s string) string {
 	switch strings.ToLower(strings.TrimSpace(s)) {
 	case "critical", "urgent":
@@ -38,7 +40,7 @@ func NormalizeSeverity(s string) string {
 		return "medium"
 	case "low", "negligible", "minor":
 		return "low"
-	case "none", "unimportant", "not yet assigned", "end of life", "end-of-life":
+	case "none", "unimportant":
 		return "none"
 	default:
 		return ""

@@ -1,15 +1,17 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { thisMonth, ymAdd } from './format'
 
+/**
+ * The page-wide filters. The date range is a range of CVE publication dates:
+ * every figure follows the CVEs published in it, whether they are fixed or
+ * still open.
+ */
 export interface Filters {
   from: string; to: string
   distros: string[]        // empty = all enabled
   severity: string         // 'all' or one severity
-  unit: 'cve' | 'package'
-  basis: 'fix_month' | 'cve_month'
+  unit: 'package' | 'cve'  // count each affected package in each release, or each CVE once
   ecosystem: string        // '' = every release; '<distro>|<ecosystem>' otherwise
-  scope: 'recent' | 'all'  // recent = only CVEs published inside the range
-  derived: boolean         // include fix times vulnviz derives where a feed has none
 }
 
 export const presets = [
@@ -27,11 +29,8 @@ function read(): Filters {
     to: q.get('to') ?? now,
     distros: (q.get('distros') ?? '').split(',').filter(Boolean),
     severity: q.get('severity') ?? 'all',
-    unit: (q.get('unit') as Filters['unit']) ?? 'cve',
-    basis: (q.get('basis') as Filters['basis']) ?? 'fix_month',
+    unit: q.get('unit') === 'cve' ? 'cve' : 'package',
     ecosystem: q.get('ecosystem') ?? '',
-    scope: (q.get('scope') as Filters['scope']) ?? 'recent',
-    derived: q.get('derived') !== '0',
   }
 }
 
@@ -46,15 +45,15 @@ export function useFilters(): [Filters, (patch: Partial<Filters>) => void] {
   const update = useCallback((patch: Partial<Filters>) => {
     setF(prev => {
       const next = { ...prev, ...patch }
-      const q = new URLSearchParams()
+      // Keep parameters this hook does not own (the record browser's state).
+      const q = new URLSearchParams(location.search)
+      // 'basis' and 'scope' belonged to the fix-month views; drop them from links saved before those went.
+      for (const k of ['from', 'to', 'distros', 'severity', 'unit', 'basis', 'ecosystem', 'scope']) q.delete(k)
       q.set('from', next.from); q.set('to', next.to)
       if (next.distros.length) q.set('distros', next.distros.join(','))
       if (next.severity !== 'all') q.set('severity', next.severity)
-      if (next.unit !== 'cve') q.set('unit', next.unit)
-      if (next.basis !== 'fix_month') q.set('basis', next.basis)
+      if (next.unit !== 'package') q.set('unit', next.unit)
       if (next.ecosystem) q.set('ecosystem', next.ecosystem)
-      if (next.scope !== 'recent') q.set('scope', next.scope)
-      if (!next.derived) q.set('derived', '0')
       history.replaceState(null, '', `?${q}`)
       return next
     })
@@ -70,10 +69,8 @@ export function apiParams(f: Filters, enabledDistros: string[]): Record<string, 
     from: f.from, to: f.to,
     distros: eco ? ecoDistro : distros.join(','),
     severity: f.severity === 'all' ? undefined : f.severity,
-    unit: f.unit, basis: f.basis,
+    unit: f.unit,
     ecosystem: eco || undefined,
-    scope: f.scope,
-    derived: f.derived ? undefined : 'false',
   }
 }
 
@@ -82,4 +79,10 @@ export function useSelectedDistros(f: Filters, all: string[]): string[] {
     if (f.ecosystem.includes('|')) return [f.ecosystem.split('|')[0]]
     return f.distros.length ? all.filter(d => f.distros.includes(d)) : all
   }, [f.distros, f.ecosystem, all])
+}
+
+/** How the unit being counted is named, e.g. "1,204 affected packages" or "one CVE". */
+export function unitNoun(f: Filters, n: number): string {
+  if (f.unit === 'cve') return n === 1 ? 'CVE' : 'CVEs'
+  return n === 1 ? 'affected package' : 'affected packages'
 }

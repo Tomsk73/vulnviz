@@ -16,6 +16,7 @@ import (
 	"github.com/lib/pq"
 
 	"vulnviz/internal/config"
+	"vulnviz/internal/debian"
 	"vulnviz/internal/ingestrun"
 	"vulnviz/internal/osv"
 )
@@ -23,7 +24,17 @@ import (
 // SyncDistros upserts the distro reference rows from config.
 func SyncDistros(ctx context.Context, conn *sql.DB, cfg *config.Config) error {
 	for i, d := range cfg.Distros {
-		rules, _ := json.Marshal(d.Rules)
+		// Published to the dashboard: the rules, plus where undated fixes get
+		// their dates from, if anywhere.
+		pub := struct {
+			config.Rules
+			FixDates     string `json:"fix_dates,omitempty"`
+			ReleasedOnly bool   `json:"released_only,omitempty"`
+		}{Rules: d.Rules, ReleasedOnly: d.ReleasedOnly != nil}
+		if d.FixDates != nil {
+			pub.FixDates = d.FixDates.Type
+		}
+		rules, _ := json.Marshal(pub)
 		if _, err := conn.ExecContext(ctx, `
 			INSERT INTO distros (id, name, homepage, notes, sort_order, rules, updated_at)
 			VALUES ($1,$2,$3,$4,$5,$6,now())
@@ -111,13 +122,13 @@ func (s *staging) flush() error {
 	}
 	st.Close()
 
-	st, err = s.tx.PrepareContext(ctx, pq.CopyIn("advp_stage", "distro", "advisory_id", "ecosystem", "package", "introduced", "fixed", "fix_time"))
+	st, err = s.tx.PrepareContext(ctx, pq.CopyIn("advp_stage", "distro", "advisory_id", "ecosystem", "package", "introduced", "fixed", "fix_time", "state"))
 	if err != nil {
 		return err
 	}
 	for _, a := range s.buf {
 		for _, p := range a.Packages {
-			if _, err := st.ExecContext(ctx, a.Distro, a.ID, p.Ecosystem, p.Name, nullStr(p.Introduced), nullStr(p.Fixed), nullTime(p.FixTime)); err != nil {
+			if _, err := st.ExecContext(ctx, a.Distro, a.ID, p.Ecosystem, p.Name, nullStr(p.Introduced), nullStr(p.Fixed), nullTime(p.FixTime), nullStr(p.State)); err != nil {
 				return err
 			}
 			s.pkgRows++
@@ -169,8 +180,8 @@ func (s *staging) insertFromStage() error {
 		 SELECT DISTINCT ON (distro, id) distro, id, kind, published, modified, withdrawn, summary, cvss_vector, cvss_score, severity, has_fix, fix_time, fix_time_trusted, now()
 		 FROM adv_stage ORDER BY distro, id, modified DESC NULLS LAST`,
 		`INSERT INTO advisory_cves SELECT DISTINCT distro, advisory_id, cve_id FROM advc_stage`,
-		`INSERT INTO advisory_packages (distro, advisory_id, ecosystem, package, introduced, fixed, fix_time)
-		 SELECT DISTINCT distro, advisory_id, ecosystem, package, introduced, fixed, fix_time FROM advp_stage`,
+		`INSERT INTO advisory_packages (distro, advisory_id, ecosystem, package, introduced, fixed, fix_time, state)
+		 SELECT DISTINCT distro, advisory_id, ecosystem, package, introduced, fixed, fix_time, state FROM advp_stage`,
 	} {
 		if _, err := s.tx.ExecContext(ctx, q); err != nil {
 			return fmt.Errorf("merge: %w", err)
@@ -190,9 +201,33 @@ func LoadDistroBulk(ctx context.Context, conn *sql.DB, client *Client, d config.
 	return n, err
 }
 
+// releasedOnly sets the distro's highest released version from its
+// ReleasedOnly source, so the parser can leave the unreleased one out. It
+// fails rather than guess: loading with the wrong releases would quietly
+// change every figure for the distro.
+func releasedOnly(ctx context.Context, client *Client, d *config.Distro) error {
+	if d.ReleasedOnly == nil {
+		return nil
+	}
+	body, err := client.Get(ctx, d.ReleasedOnly.URL)
+	if err != nil {
+		return fmt.Errorf("stable release of %s: %w", d.ID, err)
+	}
+	major, ok := debian.StableVersion(body)
+	if !ok {
+		return fmt.Errorf("stable release of %s: no version in %s", d.ID, d.ReleasedOnly.URL)
+	}
+	d.Rules.MaxRelease = major
+	slog.Info("osv: released versions only", "distro", d.ID, "stable", major)
+	return nil
+}
+
 func loadDistroBulk(ctx context.Context, conn *sql.DB, client *Client, d config.Distro) (int64, error) {
 	if d.Bulk == nil {
 		return 0, fmt.Errorf("distro %s has no bulk source", d.ID)
+	}
+	if err := releasedOnly(ctx, client, &d); err != nil {
+		return 0, err
 	}
 	slog.Info("osv: fetching bundle", "distro", d.ID, "url", d.Bulk.URL)
 	p, err := client.Download(ctx, d.Bulk.URL)
@@ -278,6 +313,9 @@ func SyncDistroIncremental(ctx context.Context, conn *sql.DB, client *Client, d 
 func syncDistroIncremental(ctx context.Context, conn *sql.DB, client *Client, d config.Distro, workers int) (int64, error) {
 	if d.Incremental == nil {
 		return 0, fmt.Errorf("distro %s has no incremental source", d.ID)
+	}
+	if err := releasedOnly(ctx, client, &d); err != nil {
+		return 0, err
 	}
 	body, err := client.Get(ctx, d.Incremental.URL)
 	if err != nil {

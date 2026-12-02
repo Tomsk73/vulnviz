@@ -114,7 +114,7 @@ inspecting the data (November 2026):
 
 | Distribution | Fix time | Timed records | Why |
 |---|---|---|---|
-| Chainguard | per-component `latest_event_timestamp` where status is `fixed` | all CGA with a fix | Exact event time; `published` is when the advisory was opened. Wolfi duplicates of each advisory are dropped, and so are false-positive determinations (see below). |
+| Chainguard | per-component `latest_event_timestamp` where status is `fixed`, or `false_positive_determination` for a package found not to be affected | all CGA with a fix | Exact event time; `published` is when the advisory was opened. Wolfi duplicates of each advisory are dropped. False-positive determinations count as fixes (see below). |
 | Red Hat | advisory `published` | errata whose published year matches the year in the ID | Errata up to 2023 were backfilled into the OSV feed in September 2024 with that date as `published`. |
 | Ubuntu | advisory `published` | USN, LSN | UBUNTU-CVE tracker records carry the CVE's own date. |
 | Debian | advisory `published`; for a fix with no advisory, the date its fixed version was uploaded | DSA, DLA, DTSA, and DEBIAN-CVE tracker records whose fixed version can be dated | DEBIAN-CVE tracker records carry the CVE's own date, and most Debian fixes have no advisory. See below. |
@@ -153,11 +153,19 @@ already in the feed at the first sighting is a baseline and stays undated.
 - **Affected**: the feed lists the package under a CVE that cve.org has
   published. CVEs that are reserved, rejected or missing from the CVE list are
   left out, because everything is measured from the CVE's publication.
-- **Not affected**: Chainguard records a false-positive determination as
-  "introduced 0, fixed 0". That is an empty range, not a fix, so the package
-  is dropped: it is neither a fix nor an open CVE. (Before this rule those
-  entries, about a fifth of Chainguard's "fixed" packages, were counted as
-  fixes dated at the moment the advisory was opened.)
+- **False positives**: Chainguard records a false-positive determination,
+  a package it has found not to be affected, as "introduced 0, fixed 0" with
+  the determination as the component's latest event. It counts as a fix: the
+  determination is what clears the CVE for that package. It is dated by the
+  determination event, the way a fixed version is dated by its fixed event,
+  so it is timed like any other fix. About a quarter of Chainguard's fixed
+  packages are determinations (112,430 of 473,178 on 2 December 2026), and
+  three in four of those are made within a minute of the advisory being
+  opened.
+- **Not affected**: Alpine's secdb also writes "fixed in version 0", for a
+  package a CVE never applied to, with no event behind it (461 entries).
+  Without a determination that is an empty range and nothing more, so the
+  package is dropped: it is neither a fix nor an open CVE.
 - **Fixed**: an advisory lists a fixed version for the package. The earliest
   such advisory wins, a dated one before an undated one.
 - **Open**: the feed lists the package as affected with no fixed version and
@@ -363,6 +371,10 @@ deploying (Alpine's advisories must be loaded first; it is enabled by default
 now), or let the daily reload do it. The ingest image's runtime is
 `cgr.dev/chainguard/git:latest` because the job runs `git`; `RUNTIME_IMAGE`
 can still be overridden with any image that has `git` and CA certificates.
+Chainguard's false-positive determinations are read by the parser, so a
+database loaded while they were left out gains them at the next full load of
+that feed (the daily reload, or `ingest advisories chainguard`); an
+incremental sync only re-reads advisories that have changed.
 
 All pods run as non-root with a read-only root filesystem and dropped
 capabilities; the namespace enforces the `restricted` Pod Security Standard.
@@ -490,6 +502,11 @@ Responses are cached in memory until the next successful ingest run.
 - Chainguard dates a fix by when the advisory recorded it, which is after
   triage, so it cannot show a fix that was already in the package when the CVE
   was published the way Debian's upload dates do.
+- Chainguard's false-positive determinations count as fixes, and no other
+  feed lists the packages it has found not to be affected, so that part of
+  its figures has no counterpart elsewhere. They are quick, which lowers its
+  time to fix per package (3.6 days with them, 3.9 without, on 2 December
+  2026); counted by CVE the median was the same either way.
 - Docker Hardened Images has no time-to-fix figures because its feed
   carries no fix dates. Recording when a fix first appears in the feed (the
   `first_seen` fix-time source used for Echo, or the history of its

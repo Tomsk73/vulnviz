@@ -19,11 +19,11 @@ distros:
       Advisory published time is when Chainguard opened the advisory; the fix
       timestamp comes from the per-component "fixed" event, which is exact.
       A package Chainguard has determined not to be affected (a false
-      positive, which the feed records as fixed in version 0) is left out: it
-      is neither a fix nor an open CVE. An unfixed package carries the status
-      of the advisory's latest event: detected, confirmed, waiting for an
-      upstream fix, or fix not planned. Wolfi duplicates of each advisory are
-      dropped (ecosystem prefix filter).
+      positive, which the feed records as fixed in version 0) counts as a
+      fix, dated by its false-positive determination event. An unfixed
+      package carries the status of the advisory's latest event: detected,
+      confirmed, waiting for an upstream fix, or fix not planned. Wolfi
+      duplicates of each advisory are dropped (ecosystem prefix filter).
     bulk:
       type: osv_zip
       url: https://osv-vulnerabilities.storage.googleapis.com/Chainguard/all.zip

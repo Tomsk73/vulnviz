@@ -59,11 +59,16 @@ type Package struct {
 	State      string     // why it is unfixed, when the feed says; see componentStates
 }
 
-// notAffected is the fixed version a feed gives a package it has found not
-// to be affected at all: "introduced 0, fixed 0" is an empty range. Chainguard
-// records its false-positive determinations this way. Such a package was
-// never vulnerable, so it is neither a fix nor an open CVE.
-const notAffected = "0"
+// Chainguard records a false-positive determination, a package it has found
+// not to be affected, as "introduced 0, fixed 0", with the determination as
+// the component's latest event. It counts as a fix: the determination is what
+// clears the CVE for that package, and it is dated when it was made, the way
+// a fixed version is dated by its fixed event.
+const (
+	falsePositiveVersion = "0"
+	statusFixed          = "fixed"
+	statusFalsePositive  = "false_positive_determination"
+)
 
 // componentStates maps the status of an advisory's latest event, as
 // Chainguard's feed records it for each package, to the state of an unfixed
@@ -109,6 +114,14 @@ func parseTime(s string) *time.Time {
 		return &t
 	}
 	return nil
+}
+
+// earlier returns the earlier of two moments, either of which may be unknown.
+func earlier(a, b *time.Time) *time.Time {
+	if a == nil || (b != nil && b.Before(*a)) {
+		return b
+	}
+	return a
 }
 
 // Kind returns the advisory family encoded in an OSV ID, e.g. "RHSA",
@@ -220,13 +233,16 @@ func Parse(data []byte, d config.Distro) (*Advisory, error) {
 				a.Severity = s
 			}
 		}
-		var pkgFix *time.Time
+		// The earliest fixed event among the package's components, and the
+		// earliest false-positive determination.
+		var pkgFix, pkgCleared *time.Time
 		if d.Rules.FixTimeBasis == "component_event" {
 			for _, c := range spec.Components {
-				if c.Status == "fixed" {
-					if t := parseTime(c.Timestamp); t != nil && (pkgFix == nil || t.Before(*pkgFix)) {
-						pkgFix = t
-					}
+				switch c.Status {
+				case statusFixed:
+					pkgFix = earlier(pkgFix, parseTime(c.Timestamp))
+				case statusFalsePositive:
+					pkgCleared = earlier(pkgCleared, parseTime(c.Timestamp))
 				}
 			}
 		}
@@ -254,15 +270,13 @@ func Parse(data []byte, d config.Distro) (*Advisory, error) {
 					p.Fixed = v
 				}
 			}
-			if p.Fixed == notAffected {
-				continue
-			}
 			if p.Fixed != "" {
 				a.HasFix = true
 				p.FixTime = pkgFix
-				if pkgFix != nil && (compFix == nil || pkgFix.Before(*compFix)) {
-					compFix = pkgFix
+				if p.Fixed == falsePositiveVersion && pkgCleared != nil {
+					p.FixTime = pkgCleared
 				}
+				compFix = earlier(compFix, p.FixTime)
 			} else {
 				p.State = state
 			}

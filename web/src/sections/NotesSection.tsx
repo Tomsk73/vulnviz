@@ -13,7 +13,7 @@ function fixTimeBasis(r: DistroInfo['rules']): string {
     case 'first_seen': return 'derived: when the fixed version first appeared, in vuln-list snapshots of the feed, else when vulnviz first saw it'
   }
   const kinds = (r.trusted_kinds ?? []).filter(k => k !== '__none__')
-  const parts = [r.fix_time_basis === 'component_event' ? 'per-component fixed event'
+  const parts = [r.fix_time_basis === 'component_event' ? 'per-component fixed event, or false-positive determination'
     : r.trusted_kinds?.length ? (kinds.length ? `publication date of ${kinds.join(', ')} advisories` : 'no usable fix dates in this feed')
     : r.max_id_year_gap != null ? 'advisory publication date, except backfilled records'
     : 'advisory publication date']

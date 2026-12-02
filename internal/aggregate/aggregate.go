@@ -88,9 +88,9 @@ var steps = []struct {
 	{"fact_cve_pkg", `
 		TRUNCATE fact_cve_pkg;
 		-- Fixed packages: the earliest fix of each CVE in each release and
-		-- package, a dated fix before an undated one. "Fixed in version 0" is
-		-- a package found not to be affected, not a fix; the loader drops
-		-- those, and rows loaded before it did are passed over here.
+		-- package, a dated fix before an undated one. That includes Chainguard's
+		-- false-positive determinations ("fixed in version 0"), which the
+		-- loader dates by the determination.
 		INSERT INTO fact_cve_pkg (` + factCols + `)
 		SELECT DISTINCT ON (a.distro, ac.cve_id, p.ecosystem, p.package)
 		       a.distro, ac.cve_id, p.ecosystem, p.package, 'fixed', true, a.id, a.kind, c.published,
@@ -104,7 +104,7 @@ var steps = []struct {
 		` + fixTimesJoin + `
 		` + cveJoin + `
 		` + sevJoin + `
-		WHERE a.withdrawn IS NULL AND p.fixed IS NOT NULL AND p.fixed <> '0'
+		WHERE a.withdrawn IS NULL AND p.fixed IS NOT NULL
 		ORDER BY a.distro, ac.cve_id, p.ecosystem, p.package, a.fix_time_trusted DESC, ` + fixTimeExpr + ` NULLS LAST, a.id;
 		-- Open packages: listed as affected with no fixed version, and not fixed
 		-- by another advisory. Their age runs to this rebuild. The tracker's

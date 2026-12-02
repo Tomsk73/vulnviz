@@ -24,6 +24,7 @@ import (
 	"vulnviz/internal/aggregate"
 	"vulnviz/internal/config"
 	"vulnviz/internal/db"
+	"vulnviz/internal/fixtimes"
 	"vulnviz/internal/ingest"
 )
 

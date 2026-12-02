@@ -54,6 +54,13 @@ distros:
     rules:
       fix_time_basis: published
       trusted_kinds: [__none__]
+    fix_times:
+      type: first_seen
+      history:
+        url: https://github.com/aquasecurity/vuln-list.git
+        path: echo
+        since: "2025-11-20"
+        ecosystem: Echo
 
   - id: dhi
     name: Docker Hardened Images
@@ -167,3 +174,6 @@ distros:
     rules:
       fix_time_basis: published
       trusted_kinds: [__none__]
+    fix_times:
+      type: aports_git
+      url: https://gitlab.alpinelinux.org/alpine/aports.git

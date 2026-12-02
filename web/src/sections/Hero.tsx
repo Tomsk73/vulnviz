@@ -21,7 +21,14 @@ function rank(r: MTTRPoint | undefined): number {
   return r.dated > 0 || r.fixed === 0 ? 1e9 : 1e10
 }
 
-export function Hero({ f, distros, selected }: { f: Filters; distros: DistroInfo[]; selected: string[] }) {
+// How vulnviz derives fix times for feeds that publish none, keyed by the
+// distro's fix_time_source. Shown under the ranking when derived times are on.
+const derivedHow: Record<string, string> = {
+  aports_git: 'the time the fixed package version was first committed to that release\'s branch of Alpine\'s aports git repository. Packages are built and published a few hours later.',
+  first_seen: 'the time the fixed version first appeared in Aqua Security\'s vuln-list snapshots of the feed (taken several times a day since November 2025), or else when vulnviz first saw it in the feed. This can be up to about 8 hours after the actual release.',
+}
+
+export function Hero({ f, update, distros, selected }: { f: Filters; update: (p: Partial<Filters>) => void; distros: DistroInfo[]; selected: string[] }) {
   const params = apiParams(f, selected)
   const { data, loading, error } = useGet<{ rows: MTTRPoint[] }>('/api/v1/mttr/summary', params)
   const rows = useMemo(() => {
@@ -52,6 +59,16 @@ export function Hero({ f, distros, selected }: { f: Filters; distros: DistroInfo
         The median is the day by which half of them had a fix. {byCve ? 'A CVE' : 'A package'} that is still unfixed counts as unfixed for as long as it
         has been open, so open CVEs can only push the figure up. The wide bar is the median; the thin bar reaches the day 90% were fixed, where that has happened.
       </p>
+      {derived.length > 0 && (
+        <div className="derived-toggle">
+          <span className="seg" role="group" aria-label="Derived fix times">
+            <button type="button" aria-pressed={f.derived} onClick={() => update({ derived: true })}
+              title="Include fix times vulnviz derives for feeds that publish none">Include derived fix times*</button>
+            <button type="button" aria-pressed={!f.derived} onClick={() => update({ derived: false })}
+              title="Only fix times the distributions publish themselves">Published fix times only</button>
+          </span>
+        </div>
+      )}
       {error && <p className="error">Could not load the summary: {error}</p>}
       <div className="rank" style={loading ? { opacity: 0.55 } : undefined}>
         {rows.map(({ id, name, r, fixesOnly }) => (

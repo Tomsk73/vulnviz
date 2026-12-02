@@ -48,3 +48,15 @@ export function NotesSection({ distros }: { distros: DistroInfo[] }) {
     </section>
   )
 }
+
+// Describes where a distro's fix times come from. An external source
+// (fix_time_source) overrides the advisory's own date wherever it has one.
+function fixTimeBasis(r: DistroInfo['rules']): string {
+  switch (r.fix_time_source) {
+    case 'aports_git': return 'commit that landed the fixed version on the aports release branch'
+    case 'first_seen': return 'when the fixed version first appeared: in vuln-list snapshots of the feed, else when vulnviz first saw it'
+  }
+  const basis = r.fix_time_basis === 'component_event' ? 'per-component fixed event' : 'advisory published time'
+  if (!r.trusted_kinds?.length) return basis
+  return `${basis}, ${r.trusted_kinds.filter(k => k !== '__none__').join(', ') || 'no'} records timed`
+}

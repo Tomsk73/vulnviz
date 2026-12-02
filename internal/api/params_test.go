@@ -33,4 +33,11 @@ func TestParseParams(t *testing.T) {
 	if err != nil || p.Unit != "package" {
 		t.Fatalf("defaults wrong: %+v %v", p, err)
 	}
+	if !p.Derived || !useRollup(p) {
+		t.Fatalf("derived fix times should be included by default and allow the rollup: %+v", p)
+	}
+	p, _ = parseParams(httptest.NewRequest("GET", "/x?scope=all&derived=false", nil))
+	if p.Derived || useRollup(p) {
+		t.Fatalf("derived=false must exclude derived times and bypass the rollup: %+v", p)
+	}
 }

@@ -80,8 +80,8 @@ distros:
       feed in September 2024 with that generation date as "published", so a
       record whose published year differs from the year in its ID is kept as a
       fix without a date. The feed lists shipped errata only, so nothing is
-      ever listed as open: Red Hat's figures rest on its fixes alone and
-      cannot be set against feeds that also list what is unfixed.
+      ever listed as open: Red Hat has time-to-fix figures like the others,
+      but no count of what is still unfixed.
     bulk:
       type: osv_zip
       url: https://osv-vulnerabilities.storage.googleapis.com/Red%20Hat/all.zip
@@ -121,8 +121,8 @@ distros:
       carry the status Debian's own tracker gives them (no advisory planned,
       postponed, ignored, end of life, unimportant). CVEs the tracker has not
       analysed yet, or has not established to apply to a release, are listed
-      as open but take no part in time to fix, because a vulnerability scanner
-      does not report them.
+      in the open backlog but not counted as still open anywhere else, because
+      a vulnerability scanner does not report them.
     bulk:
       type: osv_zip
       url: https://osv-vulnerabilities.storage.googleapis.com/Debian/all.zip

@@ -125,17 +125,18 @@ var steps = []struct {
 	{"fact_cve", `
 		TRUNCATE fact_cve;
 		INSERT INTO fact_cve (distro, cve_id, status, scanner_visible, advisory_id, kind, cve_published, fix_time, days,
-		                      severity, severity_source, cvss_score, state, state_note, packages, open_packages)
+		                      severity, severity_source, cvss_score, state, state_note, packages, open_packages,
+		                      first_fix_time, first_fix_days, first_fix_advisory)
 		SELECT distro, cve_id, ` + facts.RollupCols + `
 		FROM fact_cve_pkg GROUP BY distro, cve_id;
 		ANALYZE fact_cve;`},
-	{"agg_outcomes", `
-		TRUNCATE agg_outcomes;
-		INSERT INTO agg_outcomes (unit, distro, month, severity, bucket, t, n)
-		SELECT 'package', o.* FROM (` + fmt.Sprintf(facts.OutcomeRowsSQL, "fact_cve_pkg") + `) o;
-		INSERT INTO agg_outcomes (unit, distro, month, severity, bucket, t, n)
-		SELECT 'cve', o.* FROM (` + fmt.Sprintf(facts.OutcomeRowsSQL, "fact_cve") + `) o;
-		ANALYZE agg_outcomes;`},
+	{"agg_affected", `
+		TRUNCATE agg_affected;
+		INSERT INTO agg_affected (unit, distro, month, severity, fixed, open)
+		SELECT 'package', o.* FROM (` + fmt.Sprintf(facts.AffectedRowsSQL, "fact_cve_pkg") + `) o;
+		INSERT INTO agg_affected (unit, distro, month, severity, fixed, open)
+		SELECT 'cve', o.* FROM (` + fmt.Sprintf(facts.AffectedRowsSQL, "fact_cve") + `) o;
+		ANALYZE agg_affected;`},
 	{"agg_distro", `
 		TRUNCATE agg_distro;
 		INSERT INTO agg_distro (distro, fixed_cves, open_cves, unreported_cves, fixed_packages, dated_packages, open_packages, first_dated_fix, last_dated_fix)

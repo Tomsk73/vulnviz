@@ -1,24 +1,16 @@
 import { useMemo } from 'react'
 import { DistroInfo, MTTRPoint, useGet } from '../api'
-import { Filters, apiParams, unitNoun } from '../filters'
+import { Filters, apiParams, releaseOf } from '../filters'
 import { distroColor, severityLabel } from '../palette'
-import { days, int, monthLabel, share } from '../format'
+import { days, int, monthLabel } from '../format'
+import { DistroLink } from '../route'
 
-/**
- * "24,310 affected packages · 18% still open", plus how much of the timing rests on dated fixes when not all of it does.
- * A feed that has never listed anything as open cannot: it lists shipped fixes only.
- */
-function countsText(r: MTTRPoint, f: Filters, fixesOnly: boolean): string {
-  const parts = [`${int(r.affected)} ${unitNoun(f, r.affected)}`, fixesOnly ? 'feed lists fixes only' : r.open === 0 ? 'none open' : `${share(r.open, r.affected)} still open`]
-  if (r.dated > 0 && r.dated < r.fixed) parts.push(`${share(r.dated, r.fixed)} of fixes dated`)
-  return parts.join(' · ')
-}
-
-/** Where a row sorts: by median, then the ones with no median yet, then the ones that cannot be timed. */
-function rank(r: MTTRPoint | undefined): number {
-  if (!r || r.affected === 0) return Infinity
-  if (r.median != null) return r.median
-  return r.dated > 0 || r.fixed === 0 ? 1e9 : 1e10
+/** "11,895 timed · 53% already fixed": fixes timed after publication, and the share that shipped before it. */
+export function timedText(r: MTTRPoint): string {
+  const after = r.n - r.before_publication
+  if (r.before_publication === 0) return `${int(after)} timed ${after === 1 ? 'fix' : 'fixes'}`
+  const share = (r.before_publication / r.n) * 100
+  return `${int(after)} timed · ${share < 1 ? '<1' : share.toFixed(0)}% already fixed`
 }
 
 export function Hero({ f, distros, selected }: { f: Filters; distros: DistroInfo[]; selected: string[] }) {
@@ -27,57 +19,55 @@ export function Hero({ f, distros, selected }: { f: Filters; distros: DistroInfo
   const rows = useMemo(() => {
     const want = f.severity === 'all' ? 'all' : f.severity
     const byDistro = new Map((data?.rows ?? []).filter(r => r.severity === want).map(r => [r.distro, r]))
-    return selected.map(id => {
-      const d = distros.find(x => x.id === id)
-      return { id, name: d?.name ?? id, r: byDistro.get(id), fixesOnly: !!d && d.fixed_packages > 0 && d.open_packages === 0 && d.unreported_cves === 0 }
-    })
-      .sort((a, b) => rank(a.r) - rank(b.r))
+    return selected.map(id => ({ id, name: distros.find(d => d.id === id)?.name ?? id, r: byDistro.get(id) }))
+      .sort((a, b) => (a.r?.median ?? Infinity) - (b.r?.median ?? Infinity))
   }, [data, selected, distros, f.severity])
   // The scale follows the medians; a long tail is clipped at the right edge
   // rather than squashing every median into a sliver.
   const max = Math.max(1, ...rows.map(r => r.r?.median ?? 0)) * 1.2
   const pct = (v: number) => `${Math.min(100, (Math.max(0, v) / max) * 100)}%`
   const sevText = f.severity === 'all' ? 'a CVE' : `a ${severityLabel[f.severity].toLowerCase()} CVE`
-  const eco = f.ecosystem.includes('|') ? f.ecosystem.split('|')[1] : ''
+  const eco = releaseOf(f)
   const range = `${monthLabel(f.from)} to ${monthLabel(f.to)}`
   const byCve = f.unit === 'cve'
 
   return (
     <section className="hero" aria-labelledby="hero-h">
-      <h2 id="hero-h">Median days to fix {sevText} published {range}{eco ? `, ${eco}` : ''}</h2>
+      <h2 id="hero-h">Median days to fix {sevText} {f.basis === 'cve_month' || f.scope === 'recent' ? 'published' : 'fixed'} {range}{eco ? `, ${eco}` : ''}</h2>
       <p className="lede">
         {byCve
-          ? <>Every CVE published in the range that a distribution lists as affecting it{eco ? ` in ${eco}` : ''} is followed from its publication at cve.org until the last of its affected packages was fixed. </>
-          : <>Every package{eco ? ` in ${eco}` : ''} that a distribution lists as affected by a CVE published in the range is followed from the CVE's publication at cve.org until its fix shipped. </>}
-        The median is the day by which half of them had a fix. {byCve ? 'A CVE' : 'A package'} that is still unfixed counts as unfixed for as long as it
-        has been open, so open CVEs can only push the figure up. The wide bar is the median; the thin bar reaches the day 90% were fixed, where that has happened.
+          ? <>Days from the CVE's publication at cve.org to the first fix the distribution shipped{eco ? ` in ${eco}` : ', in any release'}, for CVEs it had not already fixed by then. </>
+          : <>Days from the CVE's publication at cve.org to the fix of each affected package{eco ? ` in ${eco}` : ', counted once per release'}, for packages not already fixed by then. </>}
+        The wide bar is the median; the thin bar reaches the 90th percentile and is cut off when the tail runs past the scale. Only fixes
+        with a real fix date are timed{f.basis === 'cve_month' ? '' : f.scope === 'recent' ? ', and only CVEs published inside the range count' : ', including fixes for CVEs published long before the range'}.
+        What is not fixed yet takes no part in this figure: it is counted under “Fixed and still open” and “Open right now” below.
+        Select a distribution to dig into its figures.
       </p>
       {error && <p className="error">Could not load the summary: {error}</p>}
       <div className="rank" style={loading ? { opacity: 0.55 } : undefined}>
-        {rows.map(({ id, name, r, fixesOnly }) => (
+        {rows.map(({ id, name, r }) => (
           <div key={id} style={{ display: 'contents' }}>
-            <div className="name" style={{ ['--c' as string]: distroColor(id) }}><i />{name}<small>{r && r.affected > 0 ? countsText(r, f, fixesOnly) : ''}</small></div>
+            <div className="name" style={{ ['--c' as string]: distroColor(id) }}>
+              <i /><DistroLink id={id} title={`Open ${name}'s page`}>{name}<span aria-hidden> ›</span></DistroLink>
+              <small>{r ? timedText(r) : ''}</small>
+            </div>
             <div className="bar" style={{ ['--c' as string]: distroColor(id) }}>
               <span className="track" />
-              {!r || r.affected === 0 ? <span className="empty">Nothing listed as affected in this range</span>
-                : r.median != null ? (
-                  <>
-                    {r.p90 != null && <span className="fill p90" style={{ width: pct(r.p90) }} aria-hidden />}
-                    <span className="fill" style={{ width: pct(r.median) }} title={`median ${days(r.median)} days`} />
-                    <span className="val">{days(r.median)}<small>days median</small><small>· {r.p90 != null ? `90% within ${days(r.p90, 0)}` : '90% not reached'}</small></span>
-                  </>
-                )
-                : r.dated === 0 && r.fixed > 0 ? <span className="empty">This feed does not date its fixes, so they cannot be timed</span>
-                : <span className="empty">No median yet: {share(r.fixed, r.affected)} fixed{r.horizon >= 1 ? ` after up to ${days(r.horizon, 0)} days` : ''}</span>}
+              {r && r.median != null ? (
+                <>
+                  {r.p90 != null && <span className="fill p90" style={{ width: pct(r.p90) }} aria-hidden />}
+                  <span className="fill" style={{ width: pct(r.median) }} title={`median ${days(r.median)} days`} />
+                  <span className="val">{days(r.median)}<small>days median</small>{r.p90 != null && <small>· p90 {days(r.p90, 0)}</small>}</span>
+                </>
+              ) : <span className="empty">No measurable fix times in this range</span>}
             </div>
           </div>
         ))}
       </div>
       <p className="rank-foot">
-        "Still open" is the share with no fix as of the last refresh, counting only what a vulnerability scanner reports. A fix that shipped before
-        the CVE was published counts as zero days. Where only some of a feed's fixes carry a date, the others are assumed to have taken as long,
-        and the share that is dated is shown. A feed that lists shipped fixes only has nothing to count as open, so its figure rests on its
-        fixes alone and flatters it against the others. See "How each feed is read" below.
+        "Already fixed" is the share of dated fixes that shipped before the CVE record was published; they are counted, not timed. A feed that
+        dates the upload of a fix shows more of them than one that dates its advisory. Distributions whose feeds carry no fix
+        timestamps show no bar; see "How each feed is read" below.
       </p>
     </section>
   )

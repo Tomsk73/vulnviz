@@ -8,6 +8,11 @@
 // after the CVE's publication. fact_cve_pkg has one row per CVE,
 // distribution, release and package; fact_cve is its roll-up to one row per
 // CVE and distribution.
+//
+// Two things are read from them. Time to fix is measured over the fixes that
+// shipped and carry a real date: each package's fix, or a CVE's first fix.
+// What is fixed and what is still open is counted over everything a scanner
+// reports, and there a CVE is fixed only once every affected package is.
 package facts
 
 import "strings"
@@ -62,33 +67,14 @@ func StateRank(name string) int {
 	return 0
 }
 
-// OutcomeBucketSQL sorts a fact into what became of it: 0 fixed before the
-// CVE was published, 1 to 6 fixed within a day, a week, 30 days, 90 days, a
-// year, or later, 7 fixed with no date, 8 still open. The API names the
-// buckets and states their bounds; keep the two in step.
-const OutcomeBucketSQL = `CASE WHEN status = 'open' THEN 8 WHEN days IS NULL THEN 7 WHEN days < 0 THEN 0 WHEN days < 1 THEN 1 WHEN days < 7 THEN 2
-                               WHEN days < 30 THEN 3 WHEN days < 90 THEN 4 WHEN days < 365 THEN 5 ELSE 6 END`
-
-// Outcome bucket numbers the API treats specially.
-const (
-	BucketEarly   = 0
-	BucketUndated = 7
-	BucketOpen    = 8
-)
-
-// SurvDaysSQL is the number of days a fact contributes to the survival
-// curve: a fix before publication is zero days, and days are counted to a
-// tenth up to 100 and to the day beyond, which is how they are shown and
-// keeps the number of distinct values small. Null for a fix with no date.
-const SurvDaysSQL = `CASE WHEN days < 0 THEN 0 WHEN days < 100 THEN round(days, 1) ELSE round(days) END`
-
-// OutcomeRowsSQL groups facts a scanner reports into outcome rows: one per
-// distribution, month of CVE publication, severity, outcome bucket and number
-// of days, with how many facts share them. %s is the source of the facts.
-// agg_outcomes stores exactly these rows for every unit, so the default views
-// need not scan the facts.
-const OutcomeRowsSQL = `SELECT distro, date_trunc('month', cve_published)::date AS month, severity, ` + OutcomeBucketSQL + ` AS bucket, ` + SurvDaysSQL + ` AS t, count(*) AS n
-	FROM %s f WHERE scanner_visible GROUP BY 1, 2, 3, 4, 5`
+// AffectedRowsSQL counts what became of the facts a scanner reports: per
+// distribution, month of CVE publication and severity, how many are fixed and
+// how many still open. %s is the source of the facts. agg_affected stores
+// exactly these rows for every unit, so the default views need not scan the
+// facts.
+const AffectedRowsSQL = `SELECT distro, date_trunc('month', cve_published AT TIME ZONE 'UTC')::date AS month, severity,
+	       count(*) FILTER (WHERE status = 'fixed') AS fixed, count(*) FILTER (WHERE status = 'open') AS open
+	FROM %s f WHERE scanner_visible GROUP BY 1, 2, 3`
 
 // The rows of one CVE that decide its status: an unfixed package a scanner
 // reports, failing that any unfixed row.
@@ -107,6 +93,10 @@ const (
 // scanner does not report (see HiddenStates) only count when the CVE has
 // nothing else, so a CVE fixed where it is known to apply is not held open by
 // a release where that is still undetermined.
+//
+// The first_fix columns are what time to fix is measured on: the earliest
+// fix of the CVE that carries a real date, in any package or release, whether
+// or not other packages are still open.
 var RollupCols = `
 	CASE WHEN bool_or(` + openSeen + `) THEN 'open' WHEN bool_or(status = 'fixed') THEN 'fixed' ELSE 'open' END AS status,
 	bool_or(scanner_visible) AS scanner_visible,
@@ -125,4 +115,7 @@ var RollupCols = `
 	CASE WHEN bool_or(` + openSeen + `) OR NOT bool_or(status = 'fixed')
 	     THEN (array_agg(state_note ORDER BY ` + openSeen + ` DESC, ` + openAny + ` DESC, ` + StateRankSQL + `))[1] END AS state_note,
 	(count(*) FILTER (WHERE package <> ''))::int AS packages,
-	(count(*) FILTER (WHERE package <> '' AND status = 'open'))::int AS open_packages`
+	(count(*) FILTER (WHERE package <> '' AND status = 'open'))::int AS open_packages,
+	min(fix_time) AS first_fix_time,
+	min(days) FILTER (WHERE fix_time IS NOT NULL) AS first_fix_days,
+	(array_agg(advisory_id ORDER BY fix_time, advisory_id) FILTER (WHERE fix_time IS NOT NULL))[1] AS first_fix_advisory`

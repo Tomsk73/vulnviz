@@ -9,32 +9,38 @@ export interface DistroInfo {
   fixed_packages: number; dated_packages: number; open_packages: number
   first_dated_fix: string | null; last_dated_fix: string | null; last_ingest: string | null; last_ingest_ok: boolean | null
 }
+/** Fixes one distribution shipped in a month (or, by CVE month, shipped for the CVEs published in it). */
+export interface MonthlyFix { distro: string; month: string; severity: string; fixes: number }
 /** What became of the packages (or CVEs) affected by the CVEs published in one month. */
 export interface MonthlyOutcome { distro: string; month: string; severity: string; fixed: number; open: number }
-/**
- * Time to fix for one group. affected = fixed + open; dated of the fixes carry a real date and
- * before_publication of those shipped before the CVE was published. The statistics count open
- * packages as unfixed for as long as they have been open: a percentile is null when that share has
- * not been fixed yet, and everything is null when no fix carries a date. horizon is the longest
- * any package was followed, in days.
- */
-export interface MTTRPoint {
-  distro: string; month?: string; severity: string
-  affected: number; fixed: number; dated: number; open: number; before_publication: number
-  median: number | null; mean: number | null; p25: number | null; p75: number | null; p90: number | null; horizon: number
-}
-/** One bar of the outcome histogram. min_days (inclusive) and max_days (exclusive) are a dated fix bucket's range; undated marks fixes with no date; status is 'open' for what is not fixed. */
-export interface Bucket { distro: string; bucket: string; order: number; n: number; status: 'fixed' | 'open'; min_days: number | null; max_days: number | null; undated?: boolean }
+/** Time-to-fix stats. n counts every timed fix; before_publication of them shipped before the CVE record was published, and the statistics describe the rest. */
+export interface MTTRPoint { distro: string; month?: string; severity: string; n: number; before_publication: number; median: number | null; mean: number | null; p25: number | null; p75: number | null; p90: number | null }
+/** min_days (inclusive) and max_days (exclusive) are the bucket's range for the record browser; null is unbounded. */
+export interface Bucket { distro: string; bucket: string; order: number; n: number; min_days: number | null; max_days: number | null }
 /** state is the tracker's status ('' when it gives none; see openStates in palette.ts); reported is false for statuses a scanner does not report. */
 export interface OpenRow { distro: string; severity: string; age: string; order: number; state: string; reported: boolean; n: number; min_days: number | null; max_days: number | null }
-/** One row of the record browser: a CVE as one distribution fixed it or still lists it. */
+/**
+ * One release or package of a distribution. affected, fixed and open count what a scanner reports
+ * for the CVEs published in the date range; fixes, before_publication, median and p90 are time to
+ * fix as everywhere else (fixes counts the timed fixes, the statistics leave out the ones before publication).
+ */
+export interface BreakdownRow {
+  key: string; affected: number; fixed: number; open: number; oldest_open_days: number | null
+  fixes: number; before_publication: number; median: number | null; p90: number | null
+}
+export interface BreakdownPage { rows: BreakdownRow[]; total: number; limit: number; offset: number }
+/**
+ * One row of the record browser: a CVE as one distribution fixed it or still lists it. In a list of
+ * timed fixes, fix_time and days describe the fix that was timed (a CVE's first), and status says
+ * whether the CVE is fixed everywhere by now.
+ */
 export interface RecordRow {
   distro: string; cve_id: string; status: 'fixed' | 'open'; severity: string; cvss_score: number | null; cve_published: string
   fix_time: string | null        // null when open, or when the fix carries no date
   days: number | null            // publication to fix, or to the last refresh when open; null for a fix with no date
   advisory_id: string; state?: string; state_note?: string; reported: boolean
   ecosystem?: string; package?: string          // package mode
-  packages: number; package_names: string[] | null   // CVE mode: distinct package names (the unfixed ones when open), and the first few
+  packages: number; package_names: string[] | null   // CVE mode: distinct package names (fixed ones of a timed fix, unfixed ones when open), and the first few
 }
 export interface RecordPage { rows: RecordRow[]; total: number; limit: number; offset: number }
 export interface CVEMonth { month: string; severity: string; cves: number }
@@ -58,17 +64,28 @@ export interface Status {
 
 export interface Envelope<T> { data: T; data_as_of?: string }
 
-export async function get<T>(path: string, params?: Record<string, string | undefined>): Promise<Envelope<T>> {
+// Sections on one page often ask for the same thing; identical requests in flight share one fetch.
+const inflight = new Map<string, Promise<unknown>>()
+
+export function get<T>(path: string, params?: Record<string, string | undefined>): Promise<Envelope<T>> {
   const q = new URLSearchParams()
   for (const [k, v] of Object.entries(params ?? {})) if (v) q.set(k, v)
   const url = q.toString() ? `${path}?${q}` : path
-  const res = await fetch(url, { headers: { Accept: 'application/json' } })
-  if (!res.ok) {
-    let msg = res.statusText
-    try { msg = (await res.json()).error ?? msg } catch { /* ignore */ }
-    throw new Error(msg)
-  }
-  return res.json()
+  const pending = inflight.get(url)
+  if (pending) return pending as Promise<Envelope<T>>
+  const request = (async () => {
+    const res = await fetch(url, { headers: { Accept: 'application/json' } })
+    if (!res.ok) {
+      let msg = res.statusText
+      try { msg = (await res.json()).error ?? msg } catch { /* ignore */ }
+      throw new Error(msg)
+    }
+    return res.json() as Promise<Envelope<T>>
+  })()
+  inflight.set(url, request)
+  const done = () => { inflight.delete(url) }
+  request.then(done, done)
+  return request
 }
 
 export interface Loaded<T> { data: T | null; loading: boolean; error: string | null; asOf?: string }

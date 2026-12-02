@@ -5,7 +5,6 @@ import (
 	"database/sql"
 	"encoding/json"
 	"fmt"
-	"sort"
 	"strings"
 	"time"
 
@@ -22,31 +21,23 @@ func (b *argBuilder) add(v any) string {
 	return fmt.Sprintf("$%d", len(b.args))
 }
 
-// narrow is what selects facts before they are counted: the shared filters,
-// whether the date range applies (the backlog is a snapshot of every age),
-// and the record browser's own package and CVE filters.
+// narrow is the record browser's and the breakdown's own narrowing of the
+// facts, on top of the shared filters.
 type narrow struct {
-	ranged  bool
 	pkgLike string // ILIKE pattern on the package name
+	pkg     string // exact package name
 	cve     string // exact CVE ID
 	cveLike string // LIKE pattern on the CVE ID
 }
 
-// unitSource returns a subquery with one row per unit of the requested kind:
-// a package in a release (fact_cve_pkg), or a CVE (fact_cve). Either way a
-// row says whether it is fixed or open and how many days that took or has
-// lasted, so every count and statistic reads the same columns.
-//
-// A release or package filter narrows the package-level facts before they are
-// rolled up, so in CVE mode the row describes the CVE within that release or
-// those packages only.
-func unitSource(p params, n narrow, b *argBuilder) string {
-	where := []string{"1=1"}
+// where returns the predicates that select package-level facts: the
+// distributions, the release filter and the narrowing. packages reports
+// whether they restrict which packages of a CVE are looked at; a CVE then has
+// to be rolled up afresh from the packages that remain.
+func (n narrow) where(p params, b *argBuilder) (where []string, packages bool) {
+	where = []string{"1=1"}
 	if len(p.Distros) > 0 {
 		where = append(where, "distro = ANY("+b.add(pq.Array(p.Distros))+")")
-	}
-	if n.ranged {
-		where = append(where, "cve_published >= "+b.add(p.From), "cve_published < "+b.add(p.To))
 	}
 	switch {
 	case n.cve != "":
@@ -54,50 +45,159 @@ func unitSource(p params, n narrow, b *argBuilder) string {
 	case n.cveLike != "":
 		where = append(where, "cve_id LIKE "+b.add(n.cveLike))
 	}
-	narrowed := false
 	if p.Ecosystem != "" {
 		clause, arg := ecosystemClause("ecosystem", p.Ecosystem)
 		where = append(where, fmt.Sprintf(clause, b.add(arg)))
-		narrowed = true
+		packages = true
+	}
+	if n.pkg != "" {
+		where = append(where, "package = "+b.add(n.pkg))
+		packages = true
 	}
 	if n.pkgLike != "" {
 		where = append(where, "package ILIKE "+b.add(n.pkgLike))
-		narrowed = true
+		packages = true
+	}
+	return where, packages
+}
+
+// inRange limits a timestamp column to the date range.
+func inRange(col string, p params, b *argBuilder) []string {
+	return []string{col + " >= " + b.add(p.From), col + " < " + b.add(p.To)}
+}
+
+// unitSource returns a subquery with one row per unit of the requested kind,
+// fixed or open: a package in a release (fact_cve_pkg), or a CVE (fact_cve).
+// It is what the counts of fixed and open, the backlog and their lists read.
+// With ranged set only CVEs published in the date range are kept; the backlog
+// is a snapshot of every age and leaves it unset.
+//
+// A release or package filter narrows the package-level facts before they are
+// rolled up, so in CVE mode the row describes the CVE within that release or
+// those packages only.
+func unitSource(p params, n narrow, ranged bool, b *argBuilder) string {
+	where, packages := n.where(p, b)
+	if ranged {
+		where = append(where, inRange("cve_published", p, b)...)
 	}
 	cond := strings.Join(where, " AND ")
 	switch {
 	case p.Unit == "package":
 		return "(SELECT * FROM fact_cve_pkg WHERE " + cond + ")"
-	case !narrowed:
+	case !packages:
 		return "(SELECT * FROM fact_cve WHERE " + cond + ")"
 	}
 	return "(SELECT distro, cve_id, " + facts.RollupCols + " FROM fact_cve_pkg WHERE " + cond + " GROUP BY distro, cve_id)"
 }
 
-// outcomeSource returns a subquery of outcome rows (facts.OutcomeRowsSQL) for
-// the CVEs published in the date range: what a scanner reports, grouped by
-// distribution, month, severity, outcome bucket and days. Without a release
-// filter they are read from the stored roll-up; with one they are grouped
-// from the facts on the spot.
-func outcomeSource(p params, b *argBuilder) string {
-	if p.Ecosystem != "" {
-		return "(" + fmt.Sprintf(facts.OutcomeRowsSQL, unitSource(p, narrow{ranged: true}, b)) + ")"
+// The columns every fix row carries, whatever the unit, besides its fix.
+const fixRowCols = "distro, cve_id, status, scanner_visible, cve_published, severity, cvss_score, state, state_note"
+
+// fixSource returns a subquery with one row per fix that can be timed: a fix
+// that shipped and carries a real date. It is what time to fix, the fixes per
+// month and their lists read. In package mode a row is a package's fix in one
+// release; in CVE mode it is the CVE's first fix in any package or release,
+// whether or not other packages are still open. fix_time and days (from the
+// CVE's publication, negative when the fix came first) describe that fix.
+//
+// Which fixes belong to the date range follows the month basis and the CVE
+// scope: by fix month a fix belongs where it shipped, by CVE month where its
+// CVE was published, and with the recent scope the CVE must have been
+// published inside the range as well.
+//
+// As in unitSource, a release or package filter makes the first fix the
+// earliest one among the packages that match.
+func fixSource(p params, n narrow, b *argBuilder) string {
+	where, packages := n.where(p, b)
+	byFix := p.Basis == "fix_month"
+	if p.Recent || !byFix {
+		where = append(where, inRange("cve_published", p, b)...)
 	}
-	where := []string{"unit = " + b.add(p.Unit), "month >= " + b.add(p.From), "month < " + b.add(p.To)}
-	if len(p.Distros) > 0 {
-		where = append(where, "distro = ANY("+b.add(pq.Array(p.Distros))+")")
+	switch {
+	case p.Unit == "package":
+		where = append(where, "fix_time IS NOT NULL")
+		if byFix {
+			where = append(where, inRange("fix_time", p, b)...)
+		}
+		return "(SELECT " + fixRowCols + ", ecosystem, package, advisory_id, fix_time, days FROM fact_cve_pkg WHERE " + strings.Join(where, " AND ") + ")"
+	case !packages:
+		where = append(where, "first_fix_time IS NOT NULL")
+		if byFix {
+			where = append(where, inRange("first_fix_time", p, b)...)
+		}
+		return "(SELECT " + fixRowCols + ", first_fix_advisory AS advisory_id, first_fix_time AS fix_time, first_fix_days AS days FROM fact_cve WHERE " + strings.Join(where, " AND ") + ")"
 	}
-	return "(SELECT distro, month, severity, bucket, t, n FROM agg_outcomes WHERE " + strings.Join(where, " AND ") + ")"
+	// The first fix is found among all the matching packages before the fix
+	// date is tested, or a later fix inside the range would pass for the first.
+	first := []string{"first_fix_time IS NOT NULL"}
+	if byFix {
+		first = append(first, inRange("first_fix_time", p, b)...)
+	}
+	return "(SELECT " + fixRowCols + ", first_fix_advisory AS advisory_id, first_fix_time AS fix_time, first_fix_days AS days" +
+		" FROM (SELECT distro, cve_id, " + facts.RollupCols + " FROM fact_cve_pkg WHERE " + strings.Join(where, " AND ") + " GROUP BY distro, cve_id) r" +
+		" WHERE " + strings.Join(first, " AND ") + ")"
+}
+
+// timeCol is the column of a fix row that places it in a month.
+func timeCol(p params) string {
+	if p.Basis == "cve_month" {
+		return "cve_published"
+	}
+	return "fix_time"
+}
+
+// monthOf formats the month a timestamp falls in.
+func monthOf(col string) string {
+	return "to_char(date_trunc('month', " + col + " AT TIME ZONE 'UTC'), 'YYYY-MM')"
 }
 
 func severityFilter(p params, b *argBuilder) (string, bool) {
-	if len(p.Severities) == 0 || (len(p.Severities) == 1 && p.Severities[0] == "all") {
+	if allSeverities(p) {
 		return "", false
 	}
 	return "severity = ANY(" + b.add(pq.Array(p.Severities)) + ")", true
 }
 
-const monthExpr = `to_char(month, 'YYYY-MM')`
+// allSeverities reports whether no particular severity is asked for.
+func allSeverities(p params) bool {
+	return len(p.Severities) == 0 || (len(p.Severities) == 1 && p.Severities[0] == "all")
+}
+
+// MonthlyFix is how many fixes one distribution shipped in a month (or, by
+// CVE month, shipped for the CVEs published in it), per severity.
+type MonthlyFix struct {
+	Distro   string `json:"distro"`
+	Month    string `json:"month"`
+	Severity string `json:"severity"`
+	Fixes    int64  `json:"fixes"`
+}
+
+func (s *Server) fixesMonthly(ctx context.Context, p params) ([]MonthlyFix, error) {
+	b := &argBuilder{}
+	src := fixSource(p, narrow{}, b)
+	where := []string{"true"}
+	sev := "severity"
+	if len(p.Severities) == 1 && p.Severities[0] == "all" {
+		sev = "'all'"
+	} else if c, ok := severityFilter(p, b); ok {
+		where = append(where, c)
+	}
+	q := fmt.Sprintf(`SELECT distro, %s, %s, count(*) FROM %s f WHERE %s GROUP BY 1,2,3 ORDER BY 1,2,3`, monthOf(timeCol(p)), sev, src, strings.Join(where, " AND "))
+	rows, err := s.db.QueryContext(ctx, q, b.args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []MonthlyFix{}
+	for rows.Next() {
+		var m MonthlyFix
+		if err := rows.Scan(&m.Distro, &m.Month, &m.Severity, &m.Fixes); err != nil {
+			return nil, err
+		}
+		out = append(out, m)
+	}
+	return out, rows.Err()
+}
 
 // MonthlyOutcome is what became of the packages (or CVEs) affected by the
 // CVEs published in one month: how many are fixed and how many still open.
@@ -109,15 +209,29 @@ type MonthlyOutcome struct {
 	Open     int64  `json:"open"`
 }
 
+// affectedSource returns a subquery of facts.AffectedRowsSQL rows for the
+// CVEs published in the date range. Without a release filter they are read
+// from the stored roll-up; with one they are counted from the facts.
+func affectedSource(p params, b *argBuilder) string {
+	if p.Ecosystem != "" {
+		return "(" + fmt.Sprintf(facts.AffectedRowsSQL, unitSource(p, narrow{}, true, b)) + ")"
+	}
+	where := []string{"unit = " + b.add(p.Unit), "month >= " + b.add(p.From), "month < " + b.add(p.To)}
+	if len(p.Distros) > 0 {
+		where = append(where, "distro = ANY("+b.add(pq.Array(p.Distros))+")")
+	}
+	return "(SELECT distro, month, severity, fixed, open FROM agg_affected WHERE " + strings.Join(where, " AND ") + ")"
+}
+
 func (s *Server) affectedMonthly(ctx context.Context, p params) ([]MonthlyOutcome, error) {
 	b := &argBuilder{}
-	src := outcomeSource(p, b)
+	src := affectedSource(p, b)
 	where := []string{"true"}
 	if c, ok := severityFilter(p, b); ok {
 		where = append(where, c)
 	}
-	q := fmt.Sprintf(`SELECT distro, %s, severity, COALESCE(sum(n) FILTER (WHERE bucket <> %d), 0)::bigint, COALESCE(sum(n) FILTER (WHERE bucket = %d), 0)::bigint
-	                  FROM %s o WHERE %s GROUP BY 1,2,3 ORDER BY 1,2,3`, monthExpr, facts.BucketOpen, facts.BucketOpen, src, strings.Join(where, " AND "))
+	q := fmt.Sprintf(`SELECT distro, to_char(month, 'YYYY-MM'), severity, sum(fixed)::bigint, sum(open)::bigint
+	                  FROM %s o WHERE %s GROUP BY 1,2,3 ORDER BY 1,2,3`, src, strings.Join(where, " AND "))
 	rows, err := s.db.QueryContext(ctx, q, b.args...)
 	if err != nil {
 		return nil, err
@@ -134,133 +248,87 @@ func (s *Server) affectedMonthly(ctx context.Context, p params) ([]MonthlyOutcom
 	return out, rows.Err()
 }
 
-// MTTRPoint is the time to fix of one group of affected packages (or CVEs):
-// a distribution, optionally one month of CVE publication, and a severity.
-//
-// Affected = Fixed + Open. Dated counts the fixes that carry a real date and
-// Before the ones that shipped before the CVE was published (zero days). The
-// statistics are read off a survival curve over the dated fixes and the open
-// packages (see survival.go), so they count what is not fixed yet; a
-// percentile is null when that share has not been fixed at any age the data
-// reaches, and everything is null when no fix carries a date. Horizon is the
-// longest any package was followed, in days.
+// MTTRPoint is one (distro, month, severity) set of time-to-fix statistics in
+// days. N counts every timed fix; Before is how many of them shipped before
+// the CVE record was published. The statistics describe the other N - Before.
 type MTTRPoint struct {
 	Distro   string   `json:"distro"`
 	Month    string   `json:"month,omitempty"`
 	Severity string   `json:"severity"`
-	Affected int64    `json:"affected"`
-	Fixed    int64    `json:"fixed"`
-	Dated    int64    `json:"dated"`
-	Open     int64    `json:"open"`
+	N        int64    `json:"n"`
 	Before   int64    `json:"before_publication"`
 	Median   *float64 `json:"median"`
 	Mean     *float64 `json:"mean"`
 	P25      *float64 `json:"p25"`
 	P75      *float64 `json:"p75"`
 	P90      *float64 `json:"p90"`
-	Horizon  float64  `json:"horizon"`
-
-	points []survPoint
 }
 
-// timeToFix computes the statistics per distribution and severity, and per
-// month of CVE publication when byMonth is set. With allOnly the severities
-// are merged into a single "all" group; otherwise each severity is reported
-// and, unless byMonth, their total as "all" too.
-func (s *Server) timeToFix(ctx context.Context, p params, byMonth, allOnly bool) ([]MTTRPoint, error) {
+// pctCols are the time-to-fix statistics of a group of fix rows: how many
+// shipped before the CVE record was published, then median, mean and
+// percentiles of the rest. A fix that predates publication is not a response
+// to it, and a feed that dates fixes by upload shows many more of them than
+// one that dates the advisory, so they are counted rather than averaged in as
+// negative days.
+const pctCols = `count(*) FILTER (WHERE days < 0),
+                 ROUND((percentile_cont(0.5) WITHIN GROUP (ORDER BY days) FILTER (WHERE days >= 0))::numeric, 2),
+                 ROUND((avg(days) FILTER (WHERE days >= 0))::numeric, 2),
+                 ROUND((percentile_cont(0.25) WITHIN GROUP (ORDER BY days) FILTER (WHERE days >= 0))::numeric, 2),
+                 ROUND((percentile_cont(0.75) WITHIN GROUP (ORDER BY days) FILTER (WHERE days >= 0))::numeric, 2),
+                 ROUND((percentile_cont(0.9) WITHIN GROUP (ORDER BY days) FILTER (WHERE days >= 0))::numeric, 2)`
+
+// mttrMonthly returns the statistics per distribution and month: for each
+// severity asked for, or for all of them together when none is.
+func (s *Server) mttrMonthly(ctx context.Context, p params) ([]MTTRPoint, error) {
 	b := &argBuilder{}
-	src := outcomeSource(p, b)
+	src := fixSource(p, narrow{}, b)
+	where := []string{"true"}
+	sev := "'all'"
+	if c, ok := severityFilter(p, b); ok {
+		where = append(where, c)
+		sev = "severity"
+	}
+	q := fmt.Sprintf(`SELECT distro, %s, %s, count(*), %s FROM %s f WHERE %s GROUP BY 1,2,3 ORDER BY 1,2,3`,
+		monthOf(timeCol(p)), sev, pctCols, src, strings.Join(where, " AND "))
+	return s.scanMTTR(ctx, q, b.args, true)
+}
+
+// mttrSummary returns the statistics per distribution for the whole range:
+// one row per severity and one, "all", for them together.
+func (s *Server) mttrSummary(ctx context.Context, p params) ([]MTTRPoint, error) {
+	b := &argBuilder{}
+	src := fixSource(p, narrow{}, b)
 	where := []string{"true"}
 	if c, ok := severityFilter(p, b); ok {
 		where = append(where, c)
 	}
-	month, sev := "''", "severity"
-	if byMonth {
-		month = monthExpr
-	}
-	if allOnly {
-		sev = "'all'"
-	}
-	q := fmt.Sprintf(`SELECT distro, %s, %s, bucket = %d, t, sum(n)::bigint, COALESCE(sum(n) FILTER (WHERE bucket = %d), 0)::bigint
-	                  FROM %s o WHERE %s GROUP BY 1,2,3,4,5`, month, sev, facts.BucketOpen, facts.BucketEarly, src, strings.Join(where, " AND "))
-	rows, err := s.db.QueryContext(ctx, q, b.args...)
+	q := fmt.Sprintf(`SELECT distro, COALESCE(severity, 'all'), count(*), %s FROM %s f WHERE %s GROUP BY distro, GROUPING SETS ((severity), ()) ORDER BY 1,2`,
+		pctCols, src, strings.Join(where, " AND "))
+	return s.scanMTTR(ctx, q, b.args, false)
+}
+
+func (s *Server) scanMTTR(ctx context.Context, q string, args []any, withMonth bool) ([]MTTRPoint, error) {
+	rows, err := s.db.QueryContext(ctx, q, args...)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	type key struct{ distro, month, severity string }
-	groups := map[key]*MTTRPoint{}
-	group := func(k key) *MTTRPoint {
-		g := groups[k]
-		if g == nil {
-			g = &MTTRPoint{Distro: k.distro, Month: k.month, Severity: k.severity}
-			groups[k] = g
-		}
-		return g
-	}
+	out := []MTTRPoint{}
 	for rows.Next() {
-		var k key
-		var open bool
-		var days sql.NullFloat64
-		var n, early int64
-		if err := rows.Scan(&k.distro, &k.month, &k.severity, &open, &days, &n, &early); err != nil {
+		var m MTTRPoint
+		var med, mean, p25, p75, p90 sql.NullFloat64
+		dest := []any{&m.Distro}
+		if withMonth {
+			dest = append(dest, &m.Month)
+		}
+		dest = append(dest, &m.Severity, &m.N, &m.Before, &med, &mean, &p25, &p75, &p90)
+		if err := rows.Scan(dest...); err != nil {
 			return nil, err
 		}
-		targets := []*MTTRPoint{group(k)}
-		if !allOnly && !byMonth {
-			targets = append(targets, group(key{k.distro, k.month, "all"}))
-		}
-		for _, g := range targets {
-			g.Affected += n
-			switch {
-			case open:
-				g.Open += n
-				g.points = append(g.points, survPoint{Days: days.Float64, Open: float64(n)})
-			case days.Valid:
-				g.Fixed, g.Dated, g.Before = g.Fixed+n, g.Dated+n, g.Before+early
-				g.points = append(g.points, survPoint{Days: days.Float64, Fixed: float64(n)})
-			default:
-				g.Fixed += n
-			}
-		}
+		m.Median, m.Mean, m.P25, m.P75, m.P90 = nf(med), nf(mean), nf(p25), nf(p75), nf(p90)
+		out = append(out, m)
 	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	out := make([]MTTRPoint, 0, len(groups))
-	for _, g := range groups {
-		// Without a single dated fix there is nothing to place on the curve,
-		// unless nothing is fixed at all, which is a result in itself.
-		if g.Dated > 0 || g.Fixed == 0 {
-			weight := 1.0
-			if g.Dated > 0 {
-				weight = float64(g.Fixed) / float64(g.Dated)
-			}
-			st := survival(g.points, weight)
-			g.Median, g.Mean, g.P25, g.P75, g.P90, g.Horizon = round2(st.Median), round2(st.Mean), round2(st.P25), round2(st.P75), round2(st.P90), st.Horizon
-		}
-		g.points = nil
-		out = append(out, *g)
-	}
-	sort.Slice(out, func(i, j int) bool {
-		a, c := out[i], out[j]
-		if a.Distro != c.Distro {
-			return a.Distro < c.Distro
-		}
-		if a.Month != c.Month {
-			return a.Month < c.Month
-		}
-		return a.Severity < c.Severity
-	})
-	return out, nil
-}
-
-func round2(v *float64) *float64 {
-	if v == nil {
-		return nil
-	}
-	r := float64(int64(*v*100+0.5)) / 100
-	return &r
+	return out, rows.Err()
 }
 
 func nf(v sql.NullFloat64) *float64 {
@@ -271,26 +339,23 @@ func nf(v sql.NullFloat64) *float64 {
 	return &f
 }
 
-// Bucket is one bar of the outcome histogram. For fixes with a date MinDays
-// (inclusive) and MaxDays (exclusive) are the bar's range in the terms the
-// record browser filters on; nil is unbounded. Undated marks the bar of fixes
-// without a date, and Status is "open" for what is not fixed.
+// Bucket is one histogram bar. MinDays (inclusive) and MaxDays (exclusive) are
+// the bar's range in the terms the record browser filters on; nil is unbounded.
 type Bucket struct {
 	Distro  string   `json:"distro"`
 	Bucket  string   `json:"bucket"`
 	Order   int      `json:"order"`
 	N       int64    `json:"n"`
-	Status  string   `json:"status"`
 	MinDays *float64 `json:"min_days"`
 	MaxDays *float64 `json:"max_days"`
-	Undated bool     `json:"undated,omitempty"`
 }
 
-// The names of facts.OutcomeBucketSQL's buckets, in its order.
-var outcomeBucketNames = []string{"fixed before publication", "under 1 day", "1 to 7 days", "7 to 30 days", "30 to 90 days", "90 days to 1 year", "over 1 year",
-	"fixed, date not known", "still open"}
+const ttrBucketExpr = `CASE WHEN days < 0 THEN 0 WHEN days < 1 THEN 1 WHEN days < 7 THEN 2 WHEN days < 30 THEN 3
+                            WHEN days < 90 THEN 4 WHEN days < 365 THEN 5 ELSE 6 END`
 
-// The boundaries between the dated buckets above and between the backlog age
+var ttrBucketNames = []string{"before publication", "under 1 day", "1 to 7 days", "7 to 30 days", "30 to 90 days", "90 days to 1 year", "over 1 year"}
+
+// The boundaries between the buckets above and between the backlog age
 // buckets below, in days. They mirror the CASE expressions; keep them in step.
 var (
 	ttrEdges = []float64{0, 1, 7, 30, 90, 365}
@@ -313,12 +378,12 @@ func edgeBounds(edges []float64, i int) (min, max *float64) {
 
 func (s *Server) mttrDistribution(ctx context.Context, p params) ([]Bucket, error) {
 	b := &argBuilder{}
-	src := outcomeSource(p, b)
+	src := fixSource(p, narrow{}, b)
 	where := []string{"true"}
 	if c, ok := severityFilter(p, b); ok {
 		where = append(where, c)
 	}
-	q := fmt.Sprintf(`SELECT distro, bucket, sum(n)::bigint FROM %s o WHERE %s GROUP BY 1,2 ORDER BY 1,2`, src, strings.Join(where, " AND "))
+	q := fmt.Sprintf(`SELECT distro, %s AS b, count(*) FROM %s f WHERE %s GROUP BY 1,2 ORDER BY 1,2`, ttrBucketExpr, src, strings.Join(where, " AND "))
 	rows, err := s.db.QueryContext(ctx, q, b.args...)
 	if err != nil {
 		return nil, err
@@ -330,15 +395,8 @@ func (s *Server) mttrDistribution(ctx context.Context, p params) ([]Bucket, erro
 		if err := rows.Scan(&r.Distro, &r.Order, &r.N); err != nil {
 			return nil, err
 		}
-		r.Bucket, r.Status = outcomeBucketNames[r.Order], "fixed"
-		switch r.Order {
-		case facts.BucketOpen:
-			r.Status = "open"
-		case facts.BucketUndated:
-			r.Undated = true
-		default:
-			r.MinDays, r.MaxDays = edgeBounds(ttrEdges, r.Order)
-		}
+		r.Bucket = ttrBucketNames[r.Order]
+		r.MinDays, r.MaxDays = edgeBounds(ttrEdges, r.Order)
 		out = append(out, r)
 	}
 	return out, rows.Err()
@@ -347,7 +405,8 @@ func (s *Server) mttrDistribution(ctx context.Context, p params) ([]Bucket, erro
 // OpenRow is one backlog cell: unfixed packages (or CVEs) of one severity, age
 // and tracker status. MinDays/MaxDays give the age bucket's range as in
 // Bucket. Reported is false for the statuses a vulnerability scanner does not
-// report; those are listed in the backlog but take no part in time to fix.
+// report; those are listed in the backlog but left out of the fixed and open
+// counts.
 type OpenRow struct {
 	Distro   string   `json:"distro"`
 	Severity string   `json:"severity"`
@@ -365,7 +424,7 @@ var ageNames = []string{"under 30 days", "30 to 90 days", "90 days to 1 year", "
 // backlog counts what is open now, whenever its CVE was published.
 func (s *Server) backlog(ctx context.Context, p params) ([]OpenRow, error) {
 	b := &argBuilder{}
-	src := unitSource(p, narrow{}, b)
+	src := unitSource(p, narrow{}, false, b)
 	where := []string{"status = 'open'"}
 	if c, ok := severityFilter(p, b); ok {
 		where = append(where, c)

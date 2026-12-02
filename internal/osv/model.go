@@ -59,15 +59,20 @@ type Package struct {
 	State      string     // why it is unfixed, when the feed says; see componentStates
 }
 
-// Chainguard records a false-positive determination, a package it has found
-// not to be affected, as "introduced 0, fixed 0", with the determination as
-// the component's latest event. It counts as a fix: the determination is what
-// clears the CVE for that package, and it is dated when it was made, the way
-// a fixed version is dated by its fixed event.
+// "Introduced 0, fixed 0" is an empty range: the package was never affected.
+//
+// Chainguard records a false-positive determination this way, with the
+// determination as the component's latest event. It counts as a fix: the
+// determination is what clears the CVE for that package, and it is dated when
+// it was made, the way a fixed version is dated by its fixed event.
+//
+// Without such an event (Alpine's secdb marks packages a CVE never applied to
+// the same way) there is nothing that happened, so the package is neither a
+// fix nor an open CVE and is dropped.
 const (
-	falsePositiveVersion = "0"
-	statusFixed          = "fixed"
-	statusFalsePositive  = "false_positive_determination"
+	notAffectedVersion  = "0"
+	statusFixed         = "fixed"
+	statusFalsePositive = "false_positive_determination"
 )
 
 // componentStates maps the status of an advisory's latest event, as
@@ -236,12 +241,14 @@ func Parse(data []byte, d config.Distro) (*Advisory, error) {
 		// The earliest fixed event among the package's components, and the
 		// earliest false-positive determination.
 		var pkgFix, pkgCleared *time.Time
+		falsePositive := false
 		if d.Rules.FixTimeBasis == "component_event" {
 			for _, c := range spec.Components {
 				switch c.Status {
 				case statusFixed:
 					pkgFix = earlier(pkgFix, parseTime(c.Timestamp))
 				case statusFalsePositive:
+					falsePositive = true
 					pkgCleared = earlier(pkgCleared, parseTime(c.Timestamp))
 				}
 			}
@@ -270,10 +277,13 @@ func Parse(data []byte, d config.Distro) (*Advisory, error) {
 					p.Fixed = v
 				}
 			}
+			if p.Fixed == notAffectedVersion && !falsePositive {
+				continue
+			}
 			if p.Fixed != "" {
 				a.HasFix = true
 				p.FixTime = pkgFix
-				if p.Fixed == falsePositiveVersion && pkgCleared != nil {
+				if p.Fixed == notAffectedVersion {
 					p.FixTime = pkgCleared
 				}
 				compFix = earlier(compFix, p.FixTime)

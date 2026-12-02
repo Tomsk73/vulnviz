@@ -210,7 +210,7 @@ func TestParseChainguardStates(t *testing.T) {
 
 	// A determination with no usable timestamp falls back to the advisory's
 	// date, like any fix without a fixed event; and a fixed event does not
-	// date a false positive when a determination does.
+	// date a false positive.
 	const odd = `{"id":"CGA-4","published":"2026-08-19T10:21:09Z","upstream":["CVE-2026-3"],
 "affected":[
 {"package":{"name":"undated","ecosystem":"Chainguard"},"ranges":[{"type":"ECOSYSTEM","events":[{"introduced":"0"},{"fixed":"0"}]}],
@@ -234,5 +234,22 @@ func TestParseChainguardStates(t *testing.T) {
 	}
 	if a.FixTime == nil || a.FixTime.Format("2006-01-02") != "2026-08-22" || !a.FixTimeTrusted {
 		t.Errorf("advisory fix time: %+v", a)
+	}
+
+	// "Fixed in version 0" with no determination behind it, as Alpine's secdb
+	// writes for a package a CVE never applied to, is neither a fix nor open.
+	const never = `{"id":"ALPINE-CVE-2016-0682","published":"2016-04-21T10:59:00Z","upstream":["CVE-2016-0682"],
+"affected":[
+{"package":{"name":"db","ecosystem":"Alpine:v3.20"},"ranges":[{"type":"ECOSYSTEM","events":[{"introduced":"0"},{"fixed":"0"}]}]},
+{"package":{"name":"db","ecosystem":"Alpine:v3.8"},"ranges":[{"type":"ECOSYSTEM","events":[{"introduced":"0"},{"fixed":"5.3.28-r1"}]}]}]}`
+	al := config.Distro{ID: "alpine", Rules: config.Rules{FixTimeBasis: "published", TrustedKinds: []string{"__none__"}}}
+	if a, err = Parse([]byte(never), al); err != nil || len(a.Packages) != 1 || a.Packages[0].Fixed != "5.3.28-r1" {
+		t.Errorf("not-affected package must be dropped: %+v %v", a, err)
+	}
+	// Chainguard's own records without a determination are dropped the same way.
+	const bare = `{"id":"CGA-5","published":"2024-06-06T12:09:15Z","related":["CVE-2019-19316"],
+"affected":[{"package":{"name":"terraform","ecosystem":"Chainguard"},"ranges":[{"type":"ECOSYSTEM","events":[{"introduced":"0"},{"fixed":"0"}]}]}]}`
+	if a, err = Parse([]byte(bare), d); err != nil || len(a.Packages) != 0 || a.HasFix {
+		t.Errorf("fixed in 0 without a determination: %+v %v", a, err)
 	}
 }

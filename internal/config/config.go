@@ -26,29 +26,63 @@ type Rules struct {
 	// FixTimeBasis is "published" (default) or "component_event" (use the
 	// latest fixed event timestamp recorded per affected component, as
 	// Chainguard publishes).
-	FixTimeBasis string `yaml:"fix_time_basis"`
+	FixTimeBasis string `yaml:"fix_time_basis" json:"fix_time_basis"`
 	// TrustedKinds lists advisory ID prefixes whose published date is a real
 	// remediation date. Empty means every kind is trusted.
-	TrustedKinds []string `yaml:"trusted_kinds"`
+	TrustedKinds []string `yaml:"trusted_kinds" json:"trusted_kinds,omitempty"`
 	// MaxIDYearGap, when set, marks a record untrusted if its published year
 	// exceeds the year embedded in its ID by more than this. 0 requires the
 	// years to match (catches backfilled historical errata); unset disables.
-	MaxIDYearGap *int `yaml:"max_id_year_gap,omitempty"`
+	MaxIDYearGap *int `yaml:"max_id_year_gap,omitempty" json:"max_id_year_gap,omitempty"`
 	// EcosystemPrefix restricts affected entries to ecosystems with this
 	// prefix (e.g. "Chainguard" to drop the duplicate Wolfi entries).
-	EcosystemPrefix string `yaml:"ecosystem_prefix"`
+	EcosystemPrefix string `yaml:"ecosystem_prefix" json:"ecosystem_prefix,omitempty"`
+	// FixTimeSource mirrors FixTimes.Type so the dashboard can describe it;
+	// it is filled in by Load, not read from YAML.
+	FixTimeSource string `yaml:"-" json:"fix_time_source,omitempty"`
+}
+
+// FixTimeSource supplies fix timestamps that a distro's advisory feed lacks.
+// Times it records take precedence over the advisory's own and count as
+// trusted remediation dates.
+type FixTimeSource struct {
+	// Type is "aports_git" (date each fixed version first landed on the
+	// matching Alpine aports release branch) or "first_seen" (time vulnviz
+	// first saw a fixed version for a CVE in the feed; history before the
+	// first observation is recorded as an untrusted baseline).
+	Type string `yaml:"type"`
+	// URL is the git remote for aports_git.
+	URL string `yaml:"url"`
+	// History optionally backfills first_seen times from a git repository
+	// of periodic feed snapshots, so fixes made before vulnviz started
+	// polling can be dated too.
+	History *FixTimeHistory `yaml:"history"`
+}
+
+// FixTimeHistory is a git repository of feed snapshots in the layout of
+// aquasecurity/vuln-list: <path>/<package>.json mapping each CVE to
+// {"fixed_version": ...}. A fix is dated by the first commit listing it.
+type FixTimeHistory struct {
+	URL    string `yaml:"url"`
+	Branch string `yaml:"branch"`
+	Path   string `yaml:"path"`
+	// Since limits the clone to commits after this date (YYYY-MM-DD).
+	Since string `yaml:"since"`
+	// Ecosystem is the OSV ecosystem the snapshot packages belong to.
+	Ecosystem string `yaml:"ecosystem"`
 }
 
 // Distro is one tracked distribution.
 type Distro struct {
-	ID          string  `yaml:"id"`
-	Name        string  `yaml:"name"`
-	Homepage    string  `yaml:"homepage"`
-	Notes       string  `yaml:"notes"`
-	Bulk        *Source `yaml:"bulk"`
-	Incremental *Source `yaml:"incremental"`
-	Rules       Rules   `yaml:"rules"`
-	Enabled     *bool   `yaml:"enabled"`
+	ID          string         `yaml:"id"`
+	Name        string         `yaml:"name"`
+	Homepage    string         `yaml:"homepage"`
+	Notes       string         `yaml:"notes"`
+	Bulk        *Source        `yaml:"bulk"`
+	Incremental *Source        `yaml:"incremental"`
+	Rules       Rules          `yaml:"rules"`
+	FixTimes    *FixTimeSource `yaml:"fix_times"`
+	Enabled     *bool          `yaml:"enabled"`
 }
 
 // CVESource describes where the CVE list comes from.
@@ -90,6 +124,21 @@ func Load(path string) (*Config, error) {
 		}
 		if d.Rules.FixTimeBasis == "" {
 			d.Rules.FixTimeBasis = "published"
+		}
+		if f := d.FixTimes; f != nil {
+			switch f.Type {
+			case "aports_git":
+				if f.URL == "" {
+					return nil, fmt.Errorf("distro %s: aports_git fix_times needs url", d.ID)
+				}
+			case "first_seen":
+				if h := f.History; h != nil && (h.URL == "" || h.Path == "" || h.Since == "" || h.Ecosystem == "") {
+					return nil, fmt.Errorf("distro %s: fix_times history needs url, path, since and ecosystem", d.ID)
+				}
+			default:
+				return nil, fmt.Errorf("distro %s: unknown fix_times type %q", d.ID, f.Type)
+			}
+			d.Rules.FixTimeSource = f.Type
 		}
 		for _, s := range []*Source{d.Bulk, d.Incremental} {
 			if s == nil {

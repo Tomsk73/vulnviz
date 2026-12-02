@@ -4,6 +4,7 @@
 //	ingest cve                  full CVE list load (latest cve.org release)
 //	ingest advisories [ids...]  bulk load of every (or the named) distro(s)
 //	ingest sync [ids...]        incremental refresh where the distro has an index feed
+//	ingest fixtimes [ids...]    refresh external fix times (aports history, first-seen)
 //	ingest aggregate            rebuild fact tables and monthly roll-ups
 //	ingest all                  cve + advisories + aggregate
 //	ingest migrate              apply schema migrations only
@@ -22,6 +23,7 @@ import (
 	"vulnviz/internal/aggregate"
 	"vulnviz/internal/config"
 	"vulnviz/internal/db"
+	"vulnviz/internal/fixtimes"
 	"vulnviz/internal/ingest"
 )
 
@@ -32,7 +34,7 @@ func main() {
 	tempDir := flag.String("temp-dir", envOr("VULNVIZ_TEMP", os.TempDir()), "scratch directory for downloads")
 	skipAgg := flag.Bool("no-aggregate", false, "do not rebuild derived tables after loading")
 	flag.Usage = func() {
-		fmt.Fprintln(os.Stderr, "usage: ingest [flags] <cve|advisories|sync|aggregate|all|migrate> [distro ids...]")
+		fmt.Fprintln(os.Stderr, "usage: ingest [flags] <cve|advisories|sync|fixtimes|aggregate|all|migrate> [distro ids...]")
 		flag.PrintDefaults()
 	}
 	flag.Parse()
@@ -84,6 +86,14 @@ func main() {
 	}
 
 	var failed bool
+	// Fix times derived outside the feed are refreshed after every load of
+	// the distro, so newly listed fixed versions get a time straight away.
+	syncFixTimes := func(d config.Distro) {
+		if err := fixtimes.Sync(ctx, conn, d, *tempDir); err != nil {
+			slog.Error("fix times failed", "distro", d.ID, "err", err)
+			failed = true
+		}
+	}
 	switch cmd {
 	case "migrate":
 		slog.Info("migrations applied")
@@ -97,7 +107,9 @@ func main() {
 			if _, err := ingest.LoadDistroBulk(ctx, conn, client, d); err != nil {
 				slog.Error("bulk load failed", "distro", d.ID, "err", err)
 				failed = true
+				continue
 			}
+			syncFixTimes(d)
 		}
 	case "sync":
 		for _, d := range selected() {
@@ -106,13 +118,21 @@ func main() {
 				if _, err := ingest.LoadDistroBulk(ctx, conn, client, d); err != nil {
 					slog.Error("bulk load failed", "distro", d.ID, "err", err)
 					failed = true
+					continue
 				}
+				syncFixTimes(d)
 				continue
 			}
 			if _, err := ingest.SyncDistroIncremental(ctx, conn, client, d, *workers); err != nil {
 				slog.Error("incremental sync failed", "distro", d.ID, "err", err)
 				failed = true
+				continue
 			}
+			syncFixTimes(d)
+		}
+	case "fixtimes":
+		for _, d := range selected() {
+			syncFixTimes(d)
 		}
 	case "aggregate":
 		*skipAgg = false
@@ -124,7 +144,9 @@ func main() {
 			if _, err := ingest.LoadDistroBulk(ctx, conn, client, d); err != nil {
 				slog.Error("bulk load failed", "distro", d.ID, "err", err)
 				failed = true
+				continue
 			}
+			syncFixTimes(d)
 		}
 	default:
 		flag.Usage()

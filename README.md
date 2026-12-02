@@ -40,11 +40,11 @@ table view and tooltips; dark mode follows the OS.
 |---|---|---|---|
 | CVE records | [cve.org downloads](https://www.cve.org/Downloads) → `CVEProject/cvelistV5` GitHub release `*_all_CVEs_at_midnight.zip.zip` | CVE Record Format 5.x | ~660 MB, ~425k records |
 | Chainguard | OSV.dev bundle `Chainguard/all.zip` (bulk), [advisories.cgr.dev v3 index](https://advisories.cgr.dev/chainguard/v3/osv/all.json) plus per-ID documents (incremental) | OSV | 1.2 GB, ~1.37M advisories |
-| Echo | OSV.dev bundle `Echo/all.zip` (bulk), [advisory.echohq.com index](https://advisory.echohq.com/osv/all.json) (incremental) | OSV | 7 MB, ~13k |
+| Echo | OSV.dev bundle `Echo/all.zip` (bulk), [advisory.echohq.com index](https://advisory.echohq.com/osv/all.json) (incremental); fix times from the vuln-list `echo/` history | OSV, git | 7 MB, ~13k; vuln-list shallow clone ~170 MB |
 | Red Hat | OSV.dev bundle `Red Hat/all.zip` (mirrors security.access.redhat.com/data/osv) | OSV | 28 MB, ~24k errata |
 | Ubuntu | OSV.dev bundle `Ubuntu/all.zip` (mirrors canonical/ubuntu-security-notices OSV) | OSV | 815 MB, ~74k |
 | Debian | OSV.dev bundle `Debian/all.zip` (DSA/DLA/DTSA plus tracker records) | OSV | 82 MB, ~74k |
-| Alpine | OSV.dev bundle `Alpine/all.zip` (disabled by default, see notes) | OSV | 9 MB |
+| Alpine | OSV.dev bundle `Alpine/all.zip`; fix times from the [aports](https://gitlab.alpinelinux.org/alpine/aports) git history (`master` and `3.x-stable`) | OSV, git | 9 MB, ~11k; aports clone ~700 MB |
 
 The direct `all.json` feeds from Chainguard and Echo are indexes of
 `{id, modified}` pairs, not full records, so bulk loads use the OSV.dev zip
@@ -64,8 +64,13 @@ inspecting the data (November 2026):
 | Red Hat | advisory `published` | errata whose published year matches the year in the ID | Errata up to 2023 were backfilled into the OSV feed in September 2024 with that date as `published`. |
 | Ubuntu | advisory `published` | USN, LSN | UBUNTU-CVE tracker records carry the CVE's own date. |
 | Debian | advisory `published` | DSA, DLA, DTSA | DEBIAN-CVE tracker records carry the CVE's own date. |
-| Echo | advisory `published` | none | For over 90% of records `published` is within a day of the CVE's publication, so it marks when tracking began, not the fix. |
-| Alpine | advisory `published` | none | secdb has no dates; OSV records carry the CVE's date. |
+| Echo | first commit in [aquasecurity/vuln-list](https://github.com/aquasecurity/vuln-list) (`echo/`, snapshots several times a day since 2025-11-23) listing that CVE's fixed version (`fix_times`, source `vuln_list`); otherwise the first time vulnviz saw it in the feed (source `first_seen`) | OS-package fixes that appeared after 2025-11-23; language-package fixes that appear after tracking began | `published` is the CVE's own NVD time and `modified` is one timestamp for the whole feed, so the feed dates nothing. Fixes already present in the oldest snapshot stay untimed. Resolution is the snapshot or polling interval. |
+| Alpine | committer time of the first aports commit on the release branch whose APKBUILD has the fixed `pkgver-rpkgrel` (`fix_times`, source `aports_git`) | fixed versions traceable in aports | secdb and its OSV records have no dates. Versions inherited from `master` when a branch was cut keep their `master` time. Commit time precedes the published package by the build delay. |
+
+Times in the `fix_times` table come from outside the advisory feed, take
+precedence over the advisory's own date and count as trusted. They are kept
+apart from the advisories so a bulk reload does not lose them;
+`ingest fixtimes [distros]` refreshes them, and every load of a distro does too.
 
 Untimed records still count towards "CVEs with a fix", release coverage, the
 backlog and the by-CVE-month views; they are excluded wherever a duration is

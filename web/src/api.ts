@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 
 export interface DistroInfo {
   id: string; name: string; homepage: string | null; notes: string | null
-  rules: { fix_time_basis?: string; trusted_kinds?: string[]; max_id_year_gap?: number; ecosystem_prefix?: string }
+  rules: { fix_time_basis?: string; trusted_kinds?: string[]; max_id_year_gap?: number; ecosystem_prefix?: string; fix_time_source?: string }
   advisories: number; fixed_cves: number; trusted_fixed_cves: number; open_cves: number
   first_trusted_fix: string | null; last_fix: string | null; last_ingest: string | null; last_ingest_ok: boolean | null
 }

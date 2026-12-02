@@ -18,7 +18,7 @@ export function NotesSection({ distros }: { distros: DistroInfo[] }) {
               <dt>CVEs with a fix</dt><dd>{int(d.fixed_cves)}{d.trusted_fixed_cves !== d.fixed_cves && <span style={{ color: 'var(--ink-3)' }}> ({int(d.trusted_fixed_cves)} with a usable fix time)</span>}</dd>
               <dt>Open CVEs</dt><dd>{int(d.open_cves)}</dd>
               <dt>Timed fixes from</dt><dd>{date(d.first_trusted_fix)}</dd>
-              <dt>Fix time basis</dt><dd>{d.rules.fix_time_basis === 'component_event' ? 'per-component fixed event' : 'advisory published time'}{d.rules.trusted_kinds?.length ? `, ${d.rules.trusted_kinds.filter(k => k !== '__none__').join(', ') || 'no'} records timed` : ''}</dd>
+              <dt>Fix time basis</dt><dd>{fixTimeBasis(d.rules)}</dd>
               <dt>Last refresh</dt><dd>{dateTime(d.last_ingest)}{d.last_ingest_ok === false && <span className="error"> (failed)</span>}</dd>
             </dl>
           </div>
@@ -33,4 +33,16 @@ export function NotesSection({ distros }: { distros: DistroInfo[] }) {
       )}
     </section>
   )
+}
+
+// Describes where a distro's fix times come from. An external source
+// (fix_time_source) overrides the advisory's own date wherever it has one.
+function fixTimeBasis(r: DistroInfo['rules']): string {
+  switch (r.fix_time_source) {
+    case 'aports_git': return 'commit that landed the fixed version on the aports release branch'
+    case 'first_seen': return 'when the fixed version first appeared: in vuln-list snapshots of the feed, else when vulnviz first saw it'
+  }
+  const basis = r.fix_time_basis === 'component_event' ? 'per-component fixed event' : 'advisory published time'
+  if (!r.trusted_kinds?.length) return basis
+  return `${basis}, ${r.trusted_kinds.filter(k => k !== '__none__').join(', ') || 'no'} records timed`
 }

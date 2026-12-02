@@ -1,7 +1,9 @@
 # syntax=docker/dockerfile:1
-# Ingest job: static Go binary plus the default sources config.
+# Ingest job: static Go binary plus the default sources config. The runtime
+# needs git: Alpine fix times are read from the aports history (fix_times
+# type aports_git in configs/sources.yaml).
 ARG GO_IMAGE=cgr.dev/chainguard/go:latest-dev
-ARG RUNTIME_IMAGE=cgr.dev/chainguard/static:latest
+ARG RUNTIME_IMAGE=cgr.dev/chainguard/git:latest
 
 FROM ${GO_IMAGE} AS build
 WORKDIR /src

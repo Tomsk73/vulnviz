@@ -13,8 +13,12 @@ RUN go mod download
 COPY cmd ./cmd
 COPY internal ./internal
 RUN CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /out/ingest ./cmd/ingest
+# Empty scratch dir owned by the runtime user, so a fresh named volume mounted
+# at /scratch (e.g. in Compose, which has no fsGroup) inherits writable ownership.
+RUN mkdir -p /out/scratch
 
 FROM ${RUNTIME_IMAGE}
+COPY --from=build --chown=65532:65532 /out/scratch /scratch
 COPY --from=build /out/ingest /usr/bin/ingest
 COPY configs/sources.yaml /etc/vulnviz/sources.yaml
 ENV VULNVIZ_CONFIG=/etc/vulnviz/sources.yaml VULNVIZ_TEMP=/scratch

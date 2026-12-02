@@ -41,7 +41,22 @@ const cveJoin = `JOIN cves c ON c.id = ac.cve_id AND c.state = 'PUBLISHED' AND c
 // CVE's date, the day the record entered the feed) and is not kept. For one
 // release and package an advisory's date beats an upload date, because it is
 // when the fix was announced as available.
-const fixTimeExpr = `CASE WHEN a.fix_time_trusted THEN COALESCE(p.fix_time, a.fix_time) ELSE fd.shipped_at END`
+//
+// A time derived outside the feed (fix_times, joined as fc for one scoped to
+// the CVE and fv for one that goes with the fixed version) wins over the
+// advisory's own date, which for those feeds is not a fix date at all. A fix
+// event the feed itself records for the package still comes first.
+const (
+	feedEventExpr = `CASE WHEN a.fix_time_trusted THEN p.fix_time END`
+	derivedExpr   = `COALESCE(fc.fix_time, fv.fix_time)`
+	fixTimeExpr   = `COALESCE(` + feedEventExpr + `, ` + derivedExpr + `, CASE WHEN a.fix_time_trusted THEN a.fix_time ELSE fd.shipped_at END)`
+	// Whether the date fixTimeExpr gives is a derived one.
+	isDerivedExpr = `(` + feedEventExpr + ` IS NULL AND ` + derivedExpr + ` IS NOT NULL)`
+	fixTimesJoin  = `LEFT JOIN fix_times fc ON fc.distro = a.distro AND fc.cve_id = ac.cve_id AND fc.ecosystem = p.ecosystem
+		                      AND fc.package = p.package AND fc.fixed = p.fixed AND fc.source <> 'baseline'
+		LEFT JOIN fix_times fv ON fv.distro = a.distro AND fv.cve_id = '' AND fv.ecosystem = p.ecosystem
+		                      AND fv.package = p.package AND fv.fixed = p.fixed AND fv.source <> 'baseline'`
+)
 
 // Why a package is unfixed: what the distro's tracker says about it (triage,
 // joined as t), else what its own feed says, else nothing.
@@ -52,8 +67,7 @@ func daysSince(moment string) string {
 	return `ROUND((EXTRACT(EPOCH FROM ` + moment + ` - c.published) / 86400)::numeric, 3)`
 }
 
-const factCols = `distro, cve_id, ecosystem, package, status, scanner_visible, advisory_id, kind, cve_published, fix_time, days,
-                  severity, severity_source, cvss_score, state, state_note`
+const factCols = facts.PkgCols
 
 var steps = []struct {
 	name string
@@ -74,22 +88,23 @@ var steps = []struct {
 	{"fact_cve_pkg", `
 		TRUNCATE fact_cve_pkg;
 		-- Fixed packages: the earliest fix of each CVE in each release and
-		-- package, a dated fix before an undated one. "Fixed in version 0" is
-		-- a package found not to be affected, not a fix; the loader drops
-		-- those, and rows loaded before it did are passed over here.
+		-- package, a dated fix before an undated one. That includes Chainguard's
+		-- false-positive determinations ("fixed in version 0"), which the
+		-- loader dates by the determination.
 		INSERT INTO fact_cve_pkg (` + factCols + `)
 		SELECT DISTINCT ON (a.distro, ac.cve_id, p.ecosystem, p.package)
 		       a.distro, ac.cve_id, p.ecosystem, p.package, 'fixed', true, a.id, a.kind, c.published,
 		       ` + fixTimeExpr + `, ` + daysSince(fixTimeExpr) + `,
-		       ` + sevExpr + `, ` + sevSrcExpr + `, COALESCE(c.cvss_score, ds.cvss_score), '', NULL
+		       ` + sevExpr + `, ` + sevSrcExpr + `, COALESCE(c.cvss_score, ds.cvss_score), '', NULL, ` + isDerivedExpr + `
 		FROM advisories a
 		JOIN advisory_cves ac ON ac.distro = a.distro AND ac.advisory_id = a.id
 		JOIN advisory_packages p ON p.distro = a.distro AND p.advisory_id = a.id
 		LEFT JOIN fix_dates fd ON NOT a.fix_time_trusted AND fd.shipped_at IS NOT NULL AND fd.distro = a.distro
 		                      AND fd.package = p.package AND fd.version = p.fixed
+		` + fixTimesJoin + `
 		` + cveJoin + `
 		` + sevJoin + `
-		WHERE a.withdrawn IS NULL AND p.fixed IS NOT NULL AND p.fixed <> '0'
+		WHERE a.withdrawn IS NULL AND p.fixed IS NOT NULL
 		ORDER BY a.distro, ac.cve_id, p.ecosystem, p.package, a.fix_time_trusted DESC, ` + fixTimeExpr + ` NULLS LAST, a.id;
 		-- Open packages: listed as affected with no fixed version, and not fixed
 		-- by another advisory. Their age runs to this rebuild. The tracker's
@@ -98,7 +113,7 @@ var steps = []struct {
 		SELECT DISTINCT ON (a.distro, ac.cve_id, p.ecosystem, p.package)
 		       a.distro, ac.cve_id, p.ecosystem, p.package, 'open', NOT ` + facts.HiddenSQL(openStateExpr) + `, a.id, a.kind, c.published,
 		       NULL, ` + daysSince(`now()`) + `,
-		       ` + sevExpr + `, ` + sevSrcExpr + `, COALESCE(c.cvss_score, ds.cvss_score), ` + openStateExpr + `, t.note
+		       ` + sevExpr + `, ` + sevSrcExpr + `, COALESCE(c.cvss_score, ds.cvss_score), ` + openStateExpr + `, t.note, false
 		FROM advisories a
 		JOIN advisory_cves ac ON ac.distro = a.distro AND ac.advisory_id = a.id
 		JOIN advisory_packages p ON p.distro = a.distro AND p.advisory_id = a.id
@@ -116,7 +131,7 @@ var steps = []struct {
 		INSERT INTO fact_cve_pkg (` + factCols + `)
 		SELECT t.distro, t.cve_id, '', '', 'open', false, '', 'TRIAGE', c.published, NULL, ` + daysSince(`now()`) + `,
 		       COALESCE(NULLIF(c.severity, ''), 'unknown'), CASE WHEN c.severity IS NOT NULL AND c.severity NOT IN ('', 'unknown') THEN 'cve' ELSE 'unknown' END,
-		       c.cvss_score, t.state, t.note
+		       c.cvss_score, t.state, t.note, false
 		FROM triage t
 		JOIN cves c ON c.id = t.cve_id AND c.state = 'PUBLISHED' AND c.published IS NOT NULL
 		WHERE t.ecosystem = '' AND t.package = ''
@@ -124,18 +139,17 @@ var steps = []struct {
 		ANALYZE fact_cve_pkg;`},
 	{"fact_cve", `
 		TRUNCATE fact_cve;
-		INSERT INTO fact_cve (distro, cve_id, status, scanner_visible, advisory_id, kind, cve_published, fix_time, days,
-		                      severity, severity_source, cvss_score, state, state_note, packages, open_packages)
+		INSERT INTO fact_cve (` + facts.CVECols + `)
 		SELECT distro, cve_id, ` + facts.RollupCols + `
 		FROM fact_cve_pkg GROUP BY distro, cve_id;
 		ANALYZE fact_cve;`},
-	{"agg_outcomes", `
-		TRUNCATE agg_outcomes;
-		INSERT INTO agg_outcomes (unit, distro, month, severity, bucket, t, n)
-		SELECT 'package', o.* FROM (` + fmt.Sprintf(facts.OutcomeRowsSQL, "fact_cve_pkg") + `) o;
-		INSERT INTO agg_outcomes (unit, distro, month, severity, bucket, t, n)
-		SELECT 'cve', o.* FROM (` + fmt.Sprintf(facts.OutcomeRowsSQL, "fact_cve") + `) o;
-		ANALYZE agg_outcomes;`},
+	{"agg_affected", `
+		TRUNCATE agg_affected;
+		INSERT INTO agg_affected (unit, distro, month, severity, fixed, open)
+		SELECT 'package', o.* FROM (` + fmt.Sprintf(facts.AffectedRowsSQL, "fact_cve_pkg") + `) o;
+		INSERT INTO agg_affected (unit, distro, month, severity, fixed, open)
+		SELECT 'cve', o.* FROM (` + fmt.Sprintf(facts.AffectedRowsSQL, "fact_cve") + `) o;
+		ANALYZE agg_affected;`},
 	{"agg_distro", `
 		TRUNCATE agg_distro;
 		INSERT INTO agg_distro (distro, fixed_cves, open_cves, unreported_cves, fixed_packages, dated_packages, open_packages, first_dated_fix, last_dated_fix)

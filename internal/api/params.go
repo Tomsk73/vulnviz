@@ -11,14 +11,23 @@ import (
 var validSeverities = map[string]bool{"critical": true, "high": true, "medium": true, "low": true, "none": true, "unknown": true, "all": true}
 
 // params are the common query parameters shared by the analytics endpoints.
-// The date range is always a range of CVE publication dates: every figure
-// follows the CVEs published in it, fixed or not.
+//
+// The date range is read two ways. The counts of what is fixed and what is
+// still open follow the CVEs published in it. Time to fix follows the fixes:
+// Basis says whether a fix belongs to the month it shipped or the month its
+// CVE was published, and Recent keeps only fixes of CVEs published in the
+// range.
 type params struct {
 	Distros    []string
 	From, To   time.Time // month boundaries: From inclusive, To exclusive
 	Severities []string  // explicit list; empty means each severity separately
-	Unit       string    // package | cve
+	Unit       string    // cve | package
+	Basis      string    // fix_month | cve_month
 	Ecosystem  string    // exact or prefix (trailing *)
+	Recent     bool      // time to fix: only CVEs published inside [From, To)
+	// Derived includes the fix dates vulnviz derived itself for feeds that
+	// publish none (fix_times). When false those fixes count as undated.
+	Derived bool
 }
 
 func parseMonth(s string, end bool) (time.Time, error) {
@@ -36,7 +45,7 @@ func parseMonth(s string, end bool) (time.Time, error) {
 
 func parseParams(r *http.Request) (params, error) {
 	q := r.URL.Query()
-	p := params{Unit: "package"}
+	p := params{Unit: "cve", Basis: "fix_month", Recent: true, Derived: true}
 	if v := q.Get("distros"); v != "" {
 		for _, d := range strings.Split(v, ",") {
 			if d = strings.TrimSpace(d); d != "" {
@@ -76,6 +85,26 @@ func parseParams(r *http.Request) (params, error) {
 			return p, fmt.Errorf("unit must be cve or package")
 		}
 		p.Unit = v
+	}
+	if v := q.Get("basis"); v != "" {
+		if v != "fix_month" && v != "cve_month" {
+			return p, fmt.Errorf("basis must be fix_month or cve_month")
+		}
+		p.Basis = v
+	}
+	switch q.Get("scope") {
+	case "", "recent":
+	case "all":
+		p.Recent = false
+	default:
+		return p, fmt.Errorf("scope must be recent or all")
+	}
+	switch q.Get("derived") {
+	case "", "true", "1":
+	case "false", "0":
+		p.Derived = false
+	default:
+		return p, fmt.Errorf("derived must be true or false")
 	}
 	p.Ecosystem = strings.TrimSpace(q.Get("ecosystem"))
 	return p, nil

@@ -2,6 +2,7 @@ package osv
 
 import (
 	"testing"
+	"time"
 
 	"vulnviz/internal/config"
 )
@@ -154,9 +155,9 @@ func TestParseRules(t *testing.T) {
 	}
 }
 
-// Chainguard records a false-positive determination as "fixed in version 0":
-// the package was never affected, so it is neither a fix nor an open CVE. An
-// unfixed package carries the status of its latest event.
+// Chainguard records a false-positive determination as "fixed in version 0".
+// It counts as a fix, dated by the determination. An unfixed package carries
+// the status of its latest event.
 func TestParseChainguardStates(t *testing.T) {
 	const rec = `{"id":"CGA-2","published":"2026-08-19T10:21:09Z","modified":"2026-09-01T00:00:00Z","upstream":["CVE-2026-1"],
 "affected":[
@@ -179,8 +180,11 @@ func TestParseChainguardStates(t *testing.T) {
 	for _, p := range a.Packages {
 		got[p.Name] = p
 	}
-	if _, ok := got["fp"]; ok || len(a.Packages) != 4 {
-		t.Fatalf("the false positive must be dropped: %+v", a.Packages)
+	if len(a.Packages) != 5 {
+		t.Fatalf("want 5 packages, got %+v", a.Packages)
+	}
+	if p := got["fp"]; p.Fixed != "0" || p.State != "" || p.FixTime == nil || p.FixTime.Format(time.RFC3339) != "2026-08-19T10:21:29Z" {
+		t.Errorf("a false positive is a fix dated by its determination: %+v", p)
 	}
 	for name, want := range map[string]string{"waiting": "pending-upstream", "wontfix": "no-fix-planned", "new": "detected", "done": ""} {
 		if got[name].State != want {
@@ -190,15 +194,62 @@ func TestParseChainguardStates(t *testing.T) {
 	if p := got["done"]; p.Fixed != "1.2.3-r1" || p.FixTime == nil || p.FixTime.Format("2006-01-02") != "2026-08-25" {
 		t.Errorf("fixed package: %+v", p)
 	}
-	if !a.HasFix || !a.FixTimeTrusted || a.FixTime.Format("2006-01-02") != "2026-08-25" {
-		t.Errorf("advisory fix time should be the fixed event: %+v", a)
+	if !a.HasFix || !a.FixTimeTrusted || a.FixTime.Format("2006-01-02") != "2026-08-19" {
+		t.Errorf("advisory fix time should be its earliest fix, the determination: %+v", a)
 	}
 
-	// An advisory whose only package is a false positive has nothing left.
+	// An advisory whose only package is a false positive is a fix too, dated
+	// by the determination and not by when the advisory was opened.
 	const only = `{"id":"CGA-3","published":"2026-08-19T10:21:09Z","upstream":["CVE-2026-2"],
 "affected":[{"package":{"name":"fp","ecosystem":"Chainguard"},"ranges":[{"type":"ECOSYSTEM","events":[{"introduced":"0"},{"fixed":"0"}]}],
  "ecosystem_specific":{"components":[{"latest_event_status":"false_positive_determination","latest_event_timestamp":"2026-08-19T10:21:29Z"}]}}]}`
-	if a, err = Parse([]byte(only), d); err != nil || len(a.Packages) != 0 || a.HasFix || a.FixTimeTrusted {
+	a, err = Parse([]byte(only), d)
+	if err != nil || len(a.Packages) != 1 || !a.HasFix || !a.FixTimeTrusted || a.FixTime == nil || a.FixTime.Format(time.RFC3339) != "2026-08-19T10:21:29Z" {
 		t.Errorf("false-positive-only advisory: %+v %v", a, err)
+	}
+
+	// A determination with no usable timestamp falls back to the advisory's
+	// date, like any fix without a fixed event; and a fixed event does not
+	// date a false positive.
+	const odd = `{"id":"CGA-4","published":"2026-08-19T10:21:09Z","upstream":["CVE-2026-3"],
+"affected":[
+{"package":{"name":"undated","ecosystem":"Chainguard"},"ranges":[{"type":"ECOSYSTEM","events":[{"introduced":"0"},{"fixed":"0"}]}],
+ "ecosystem_specific":{"components":[{"latest_event_status":"false_positive_determination"}]}},
+{"package":{"name":"both","ecosystem":"Chainguard"},"ranges":[{"type":"ECOSYSTEM","events":[{"introduced":"0"},{"fixed":"0"}]}],
+ "ecosystem_specific":{"components":[{"latest_event_status":"fixed","latest_event_timestamp":"2026-08-21T00:00:00Z"},
+  {"latest_event_status":"false_positive_determination","latest_event_timestamp":"2026-08-23T00:00:00Z"},
+  {"latest_event_status":"false_positive_determination","latest_event_timestamp":"2026-08-22T00:00:00Z"}]}}]}`
+	if a, err = Parse([]byte(odd), d); err != nil {
+		t.Fatal(err)
+	}
+	got = map[string]Package{}
+	for _, p := range a.Packages {
+		got[p.Name] = p
+	}
+	if p := got["undated"]; p.Fixed != "0" || p.FixTime != nil {
+		t.Errorf("undated determination: %+v", p)
+	}
+	if p := got["both"]; p.FixTime == nil || p.FixTime.Format("2006-01-02") != "2026-08-22" {
+		t.Errorf("determination beats the fixed event, earliest first: %+v", p)
+	}
+	if a.FixTime == nil || a.FixTime.Format("2006-01-02") != "2026-08-22" || !a.FixTimeTrusted {
+		t.Errorf("advisory fix time: %+v", a)
+	}
+
+	// "Fixed in version 0" with no determination behind it, as Alpine's secdb
+	// writes for a package a CVE never applied to, is neither a fix nor open.
+	const never = `{"id":"ALPINE-CVE-2016-0682","published":"2016-04-21T10:59:00Z","upstream":["CVE-2016-0682"],
+"affected":[
+{"package":{"name":"db","ecosystem":"Alpine:v3.20"},"ranges":[{"type":"ECOSYSTEM","events":[{"introduced":"0"},{"fixed":"0"}]}]},
+{"package":{"name":"db","ecosystem":"Alpine:v3.8"},"ranges":[{"type":"ECOSYSTEM","events":[{"introduced":"0"},{"fixed":"5.3.28-r1"}]}]}]}`
+	al := config.Distro{ID: "alpine", Rules: config.Rules{FixTimeBasis: "published", TrustedKinds: []string{"__none__"}}}
+	if a, err = Parse([]byte(never), al); err != nil || len(a.Packages) != 1 || a.Packages[0].Fixed != "5.3.28-r1" {
+		t.Errorf("not-affected package must be dropped: %+v %v", a, err)
+	}
+	// Chainguard's own records without a determination are dropped the same way.
+	const bare = `{"id":"CGA-5","published":"2024-06-06T12:09:15Z","related":["CVE-2019-19316"],
+"affected":[{"package":{"name":"terraform","ecosystem":"Chainguard"},"ranges":[{"type":"ECOSYSTEM","events":[{"introduced":"0"},{"fixed":"0"}]}]}]}`
+	if a, err = Parse([]byte(bare), d); err != nil || len(a.Packages) != 0 || a.HasFix {
+		t.Errorf("fixed in 0 without a determination: %+v %v", a, err)
 	}
 }

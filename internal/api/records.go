@@ -24,18 +24,25 @@ const (
 // recordParams are the record browser's own query parameters. The shared
 // analytics params scope the list exactly as they scope the charts, so a list
 // opened from a chart bar has as many rows as the bar counted.
+//
+// There are two kinds of list. "timed" holds the fixes that time to fix is
+// measured on (fixSource): dated fixes, placed in the date range by the month
+// basis and CVE scope. "fixed", "open" and "all" hold what a distribution
+// lists as affected by the CVEs published in the range (unitSource), where a
+// CVE is fixed only once every affected package is.
 type recordParams struct {
-	Status   string     // fixed | open | all
-	AnyDate  bool       // lift the date range: every CVE whenever it was published, as the backlog counts
-	Reported bool       // only what a vulnerability scanner reports, as the time-to-fix charts count
+	Status   string     // timed | fixed | open | all
+	AnyDate  bool       // fixed, open, all: lift the date range, as the backlog counts
+	Reported bool       // fixed, open, all: only what a vulnerability scanner reports, as the charts count
 	MinDays  *float64   // days from CVE publication to the fix, or to the last rebuild when open; inclusive
 	MaxDays  *float64   // exclusive
-	Undated  bool       // only fixes that carry no date
+	Undated  bool       // only fixes that carry no date (fixed only)
 	State    int        // 1-based position in facts.OpenStates of the status to keep (open only); 0 keeps all
-	Month    *time.Time // one month of CVE publication
+	Month    *time.Time // one month: of the charts' month basis for timed fixes, of CVE publication otherwise
 	CVE      string     // exact CVE ID
 	CVELike  string     // LIKE pattern on the CVE ID
 	PkgLike  string     // ILIKE pattern on the package name
+	Package  string     // exact package name
 	Sort     string     // days | published | fixed | severity
 	Desc     bool
 	Limit    int
@@ -83,21 +90,20 @@ func parseDays(s string) (*float64, error) {
 
 func parseRecordParams(r *http.Request) (recordParams, error) {
 	q := r.URL.Query()
-	rp := recordParams{Status: "fixed", Sort: "days", Desc: true, Limit: defaultRecordLimit}
+	rp := recordParams{Status: "timed", Sort: "days", Desc: true, Limit: defaultRecordLimit}
 	if v := q.Get("status"); v != "" {
-		if v != "fixed" && v != "open" && v != "all" {
-			return rp, fmt.Errorf("status must be fixed, open or all")
+		if v != "timed" && v != "fixed" && v != "open" && v != "all" {
+			return rp, fmt.Errorf("status must be timed, fixed, open or all")
 		}
 		rp.Status = v
 	}
-	switch q.Get("scope") {
-	case "", "range":
-	case "all":
-		rp.AnyDate = true
-	default:
-		return rp, fmt.Errorf("scope must be range or all")
+	flag := func(name string) bool { return q.Get(name) == "true" || q.Get(name) == "1" }
+	// Timed fixes are placed by the shared basis and scope; the other lists
+	// follow CVE publication, in the range unless it is lifted.
+	if rp.AnyDate = flag("any_date"); rp.AnyDate && rp.Status == "timed" {
+		return rp, fmt.Errorf("any_date does not apply to timed fixes; use scope=all")
 	}
-	rp.Reported = q.Get("reported") == "true" || q.Get("reported") == "1"
+	rp.Reported = flag("reported")
 	var err error
 	if rp.MinDays, err = parseDays(q.Get("min_days")); err != nil {
 		return rp, fmt.Errorf("bad min_days: %w", err)
@@ -108,7 +114,7 @@ func parseRecordParams(r *http.Request) (recordParams, error) {
 	if rp.MinDays != nil && rp.MaxDays != nil && *rp.MinDays >= *rp.MaxDays {
 		return rp, fmt.Errorf("min_days must be below max_days")
 	}
-	if rp.Undated = q.Get("undated") == "true" || q.Get("undated") == "1"; rp.Undated {
+	if rp.Undated = flag("undated"); rp.Undated {
 		if rp.Status != "fixed" {
 			return rp, fmt.Errorf("undated applies to fixed records only")
 		}
@@ -136,6 +142,9 @@ func parseRecordParams(r *http.Request) (recordParams, error) {
 		return rp, fmt.Errorf("q is too long")
 	}
 	rp.setSearch(search)
+	if rp.Package = q.Get("package"); len(rp.Package) > 200 {
+		return rp, fmt.Errorf("package is too long")
+	}
 	if v := q.Get("sort"); v != "" {
 		switch {
 		case v == "days" || v == "published" || v == "severity":
@@ -171,8 +180,13 @@ func parseRecordParams(r *http.Request) (recordParams, error) {
 
 // Record is one row of the browser: a CVE as one distribution fixed it or
 // still lists it. In CVE mode Packages counts the distinct package names
-// behind the row (the unfixed ones when it is open) and PackageNames holds
-// the first few; in package mode the row is one package in one release.
+// behind the row (the fixed ones of a timed fix, the unfixed ones when it is
+// open) and PackageNames holds the first few; in package mode the row is one
+// package in one release.
+//
+// In a list of timed fixes FixTime and Days describe the fix that was timed,
+// a CVE's first, and Status says whether the CVE is fixed everywhere by now:
+// "open" means other packages are still unfixed.
 type Record struct {
 	Distro       string     `json:"distro"`
 	CVE          string     `json:"cve_id"`
@@ -200,20 +214,26 @@ type RecordPage struct {
 	Offset int      `json:"offset"`
 }
 
-// recordCore is the FROM/WHERE of a record list: the unit source the charts
-// count, the predicates of the chart the list was opened from, and the
+// recordCore is the FROM/WHERE of a record list: the source the charts count
+// from, the predicates of the chart the list was opened from, and the
 // browser's own narrowing.
 func recordCore(p params, rp recordParams, b *argBuilder) string {
-	src := unitSource(p, narrow{ranged: !rp.AnyDate, pkgLike: rp.PkgLike, cve: rp.CVE, cveLike: rp.CVELike}, b)
+	n := narrow{pkgLike: rp.PkgLike, pkg: rp.Package, cve: rp.CVE, cveLike: rp.CVELike}
 	where := []string{"1=1"}
-	if rp.Status != "all" {
-		where = append(where, "status = "+b.add(rp.Status))
-	}
-	if rp.Reported {
-		where = append(where, "scanner_visible")
+	var src, monthCol string
+	if rp.Status == "timed" {
+		src, monthCol = fixSource(p, n, b), timeCol(p)
+	} else {
+		src, monthCol = unitSource(p, n, !rp.AnyDate, b), "cve_published"
+		if rp.Status != "all" {
+			where = append(where, "status = "+b.add(rp.Status))
+		}
+		if rp.Reported {
+			where = append(where, "scanner_visible")
+		}
 	}
 	if rp.Month != nil {
-		where = append(where, "cve_published >= "+b.add(*rp.Month), "cve_published < "+b.add(rp.Month.AddDate(0, 1, 0)))
+		where = append(where, monthCol+" >= "+b.add(*rp.Month), monthCol+" < "+b.add(rp.Month.AddDate(0, 1, 0)))
 	}
 	if c, ok := severityFilter(p, b); ok {
 		where = append(where, c)
@@ -276,12 +296,18 @@ func recordQueries(p params, rp recordParams) (countQ string, countArgs []any, p
 		return countQ, cb.args, pageQ, pb.args
 	}
 	// CVE mode: name the packages behind each row of the page, within the
-	// same release and package filters that selected it. An open CVE names
-	// the packages that are still unfixed.
-	scope := ""
+	// same release and package filters that selected it. A timed fix names
+	// the packages that have a fix, an open CVE the ones still unfixed.
+	scope := " AND x.status = r.status"
+	if rp.Status == "timed" {
+		scope = " AND x.status = 'fixed'"
+	}
 	if p.Ecosystem != "" {
 		clause, arg := ecosystemClause("x.ecosystem", p.Ecosystem)
 		scope += " AND " + fmt.Sprintf(clause, pb.add(arg))
+	}
+	if rp.Package != "" {
+		scope += " AND x.package = " + pb.add(rp.Package)
 	}
 	if rp.PkgLike != "" {
 		scope += " AND x.package ILIKE " + pb.add(rp.PkgLike)
@@ -292,7 +318,7 @@ func recordQueries(p params, rp recordParams) (countQ string, countArgs []any, p
 		LEFT JOIN LATERAL (
 			SELECT count(*) AS n, (array_agg(package ORDER BY package))[1:3] AS names
 			FROM (SELECT DISTINCT x.package FROM fact_cve_pkg x
-			      WHERE x.distro = r.distro AND x.cve_id = r.cve_id AND x.package <> '' AND x.status = r.status%s) d
+			      WHERE x.distro = r.distro AND x.cve_id = r.cve_id AND x.package <> ''%s) d
 		) pk ON true
 		ORDER BY %s`, cols, from, page, scope, order)
 	return countQ, cb.args, pageQ, pb.args

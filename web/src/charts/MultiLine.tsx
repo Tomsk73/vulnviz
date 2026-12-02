@@ -5,10 +5,12 @@ import { Tooltip } from './Tooltip'
 import { monthLabel } from '../format'
 
 export interface LineSeries { key: string; label: string; color: string; points: Record<string, number | null>; counts?: Record<string, number> }
+/** A range around a line, such as the middle half of a distribution: a wash of the series colour between lo and hi. */
+export interface LineBand { key: string; label: string; color: string; lo: Record<string, number | null>; hi: Record<string, number | null> }
 
-/** Multi-series line chart with a crosshair that snaps to the nearest month. */
-export function MultiLine({ months, series, height = 260, format, unit, title, emphasis }: {
-  months: string[]; series: LineSeries[]; height?: number; format: (v: number) => string; unit: string; title: string; emphasis?: string | null
+/** Multi-series line chart with a crosshair that snaps to the nearest month, and optional bands drawn behind the lines. */
+export function MultiLine({ months, series, bands = [], height = 260, format, unit, title, emphasis }: {
+  months: string[]; series: LineSeries[]; bands?: LineBand[]; height?: number; format: (v: number) => string; unit: string; title: string; emphasis?: string | null
 }) {
   const [ref, width] = useSize<HTMLDivElement>()
   const [hover, setHover] = useState<number | null>(null)
@@ -17,6 +19,7 @@ export function MultiLine({ months, series, height = 260, format, unit, title, e
   const innerH = height - m.top - m.bottom
   let max = 0
   for (const s of series) for (const mo of months) { const v = s.points[mo]; if (v != null && v > max) max = v }
+  for (const bd of bands) for (const mo of months) { const v = bd.hi[mo]; if (v != null && v > max) max = v }
   const ticks = niceTicks(Math.max(1, max))
   const yMax = ticks[ticks.length - 1]
   const y = (v: number) => innerH - (v / yMax) * innerH
@@ -48,6 +51,23 @@ export function MultiLine({ months, series, height = 260, format, unit, title, e
             <g className="tick-y">{ticks.map(t => <text key={t} x={-8} y={y(t)} dy="0.35em" textAnchor="end">{format(t)}</text>)}</g>
             <g className="axis"><line x1={0} x2={innerW} y1={innerH} y2={innerH} /></g>
             {months.map((mo, i) => i % every === 0 && <text key={mo} x={x(i)} y={innerH + 16} textAnchor="middle">{monthLabel(mo, true)}</text>)}
+            {bands.map(bd => {
+              // One closed shape per unbroken run of months that have both edges.
+              const runs: number[][] = []
+              months.forEach((mo, i) => {
+                if (bd.lo[mo] == null || bd.hi[mo] == null) return
+                const last = runs[runs.length - 1]
+                if (last && last[last.length - 1] === i - 1) last.push(i); else runs.push([i])
+              })
+              return runs.map(run => {
+                // A lone month has no width to fill; give it a sliver so it still shows.
+                const at = (i: number, side: number) => x(i) + (run.length === 1 ? side * 3 : 0)
+                const top = run.map(i => `${at(i, -1).toFixed(1)},${y(bd.hi[months[i]] as number).toFixed(1)}`)
+                const bottom = [...run].reverse().map(i => `${at(i, 1).toFixed(1)},${y(bd.lo[months[i]] as number).toFixed(1)}`)
+                if (run.length === 1) { top.push(`${at(run[0], 1).toFixed(1)},${y(bd.hi[months[run[0]]] as number).toFixed(1)}`); bottom.push(`${at(run[0], -1).toFixed(1)},${y(bd.lo[months[run[0]]] as number).toFixed(1)}`) }
+                return <path key={`${bd.key}-${run[0]}`} d={`M${top.join(' L')} L${bottom.join(' L')} Z`} fill={bd.color} opacity={0.18} />
+              })
+            })}
             {hover !== null && <line className="crosshair" x1={x(hover)} x2={x(hover)} y1={0} y2={innerH} />}
             {series.map(s => {
               const dim = emphasis && emphasis !== s.key
@@ -87,11 +107,17 @@ export function MultiLine({ months, series, height = 260, format, unit, title, e
       )}
       {hover !== null && months[hover] && (
         <Tooltip x={m.left + x(hover)} y={m.top} width={width} title={monthLabel(months[hover])}
-          rows={series.map(s => {
-            const v = s.points[months[hover]]
-            const n = s.counts?.[months[hover]]
-            return { label: s.label + (n != null ? ` (${n.toLocaleString()})` : ''), value: v == null ? '–' : `${format(v)} ${unit}`, color: s.color }
-          })} />
+          rows={[
+            ...series.map(s => {
+              const v = s.points[months[hover]]
+              const n = s.counts?.[months[hover]]
+              return { label: s.label + (n != null ? ` (${n.toLocaleString()})` : ''), value: v == null ? '–' : `${format(v)} ${unit}`, color: s.color }
+            }),
+            ...bands.map(bd => {
+              const lo = bd.lo[months[hover]], hi = bd.hi[months[hover]]
+              return { label: bd.label, value: lo == null || hi == null ? '–' : `${format(lo)} to ${format(hi)} ${unit}`, color: bd.color, square: true }
+            }),
+          ]} />
       )}
     </div>
   )

@@ -1,5 +1,5 @@
--- Fix timestamps from sources other than the advisory feed itself (see
--- config.FixTimeSource). Kept apart from advisory_packages so that a bulk
+-- Fix timestamps derived from sources other than the advisory feed itself
+-- (see config.FixTimeSource). Kept apart from advisory_packages so that a bulk
 -- reload, which replaces a distro's advisories, does not lose them.
 --
 -- cve_id = '' means the time applies to the fixed version regardless of CVE
@@ -19,3 +19,10 @@ CREATE TABLE IF NOT EXISTS fix_times (
     recorded_at  timestamptz NOT NULL DEFAULT now(),
     PRIMARY KEY (distro, cve_id, ecosystem, package, fixed)
 );
+
+-- Marks fix dates that came from fix_times, so the dashboard can show them as
+-- derived or leave them out. On a package it says its own fix date is derived;
+-- on a CVE, that the fix date of at least one of its packages is. Filled in by
+-- the aggregate rebuild: until fix times have been loaded nothing is derived.
+ALTER TABLE fact_cve_pkg ADD COLUMN IF NOT EXISTS fix_time_derived boolean NOT NULL DEFAULT false;
+ALTER TABLE fact_cve ADD COLUMN IF NOT EXISTS fix_time_derived boolean NOT NULL DEFAULT false;

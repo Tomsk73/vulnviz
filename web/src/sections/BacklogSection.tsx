@@ -67,7 +67,7 @@ export function BacklogSection({ f, distros, selected, onDrill }: { f: Filters; 
       {unreportedCount > 0 && (
         <p className="chart-sub" style={{ marginBottom: 12 }}>
           {int(unreportedCount)} of these {unitNoun(f, unreportedCount).replace('affected ', '')} {unreportedCount === 1 ? 'is' : 'are'} {unreported.join(' or ')}: a vulnerability scanner does not report
-          those, so they are listed here but take no part in time to fix.
+          those, so they are listed here but not counted as still open in the chart above.
         </p>
       )}
       <div className="grid-two">

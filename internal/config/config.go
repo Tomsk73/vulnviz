@@ -87,6 +87,37 @@ type Triage struct {
 	ReleaseURL string `yaml:"release_url"`
 }
 
+// FixTimeSource supplies fix timestamps that a distro's advisory feed lacks,
+// derived from public records outside the feed. Times it records take
+// precedence over the advisory's own date and count as real fix dates; the
+// dashboard marks them as derived and can leave them out.
+type FixTimeSource struct {
+	// Type is "aports_git" (date each fixed version first landed on the
+	// matching Alpine aports release branch) or "first_seen" (time vulnviz
+	// first saw a fixed version for a CVE in the feed; what was already there
+	// at the first observation is recorded as a baseline and stays undated).
+	Type string `yaml:"type"`
+	// URL is the git remote for aports_git.
+	URL string `yaml:"url"`
+	// History optionally backfills first_seen times from a git repository
+	// of periodic feed snapshots, so fixes made before vulnviz started
+	// polling can be dated too.
+	History *FixTimeHistory `yaml:"history"`
+}
+
+// FixTimeHistory is a git repository of feed snapshots in the layout of
+// aquasecurity/vuln-list: <path>/<package>.json mapping each CVE to
+// {"fixed_version": ...}. A fix is dated by the first commit listing it.
+type FixTimeHistory struct {
+	URL    string `yaml:"url"`
+	Branch string `yaml:"branch"`
+	Path   string `yaml:"path"`
+	// Since limits the clone to commits after this date (YYYY-MM-DD).
+	Since string `yaml:"since"`
+	// Ecosystem is the OSV ecosystem the snapshot packages belong to.
+	Ecosystem string `yaml:"ecosystem"`
+}
+
 // Distro is one tracked distribution.
 type Distro struct {
 	ID          string  `yaml:"id"`
@@ -98,6 +129,8 @@ type Distro struct {
 	Rules       Rules   `yaml:"rules"`
 	// FixDates, when set, dates the fixes this distro's untimed advisories list.
 	FixDates *FixDates `yaml:"fix_dates"`
+	// FixTimes, when set, derives fix times the feed does not publish at all.
+	FixTimes *FixTimeSource `yaml:"fix_times"`
 	// ReleasedOnly, when set, leaves the distro's unreleased version out.
 	ReleasedOnly *ReleasedOnly `yaml:"released_only"`
 	// Triage, when set, adds the tracker's status of unfixed CVEs.
@@ -151,6 +184,20 @@ func Load(path string) (*Config, error) {
 			}
 			if f.ChangelogURL == "" || f.SnapshotURL == "" {
 				return nil, fmt.Errorf("distro %s: fix_dates needs changelog_url and snapshot_url", d.ID)
+			}
+		}
+		if f := d.FixTimes; f != nil {
+			switch f.Type {
+			case "aports_git":
+				if f.URL == "" {
+					return nil, fmt.Errorf("distro %s: aports_git fix_times needs url", d.ID)
+				}
+			case "first_seen":
+				if h := f.History; h != nil && (h.URL == "" || h.Path == "" || h.Since == "" || h.Ecosystem == "") {
+					return nil, fmt.Errorf("distro %s: fix_times history needs url, path, since and ecosystem", d.ID)
+				}
+			default:
+				return nil, fmt.Errorf("distro %s: unknown fix_times type %q", d.ID, f.Type)
 			}
 		}
 		if r := d.ReleasedOnly; r != nil && (r.Type != "debian_release" || r.URL == "") {

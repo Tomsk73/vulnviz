@@ -18,7 +18,9 @@ func Sync(ctx context.Context, conn *sql.DB, d config.Distro, tempDir string) er
 	if d.FixTimes == nil {
 		return nil
 	}
-	run, err := ingestrun.Start(ctx, conn, d.ID, "fix_times")
+	// Recorded under its own source, like the other runs that follow a feed's
+	// load, so the feed's own last refresh is not taken for this one.
+	run, err := ingestrun.Start(ctx, conn, d.ID+"-fix-times", "fix-times")
 	if err != nil {
 		return err
 	}

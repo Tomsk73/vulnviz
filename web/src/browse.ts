@@ -3,18 +3,26 @@ import { openStates } from './palette'
 
 export type SortKey = 'days' | 'published' | 'fixed' | 'severity'
 
-/** State of the record browser. It narrows the page-wide filters and never widens them. */
+/**
+ * State of the record browser. It narrows the page-wide filters and never widens them.
+ *
+ * 'timed' lists the fixes time to fix is measured on: dated fixes (a CVE's first), placed in the
+ * date range the way the charts place them. 'fixed', 'open' and 'all' list what a distribution
+ * lists as affected by the CVEs published in the range, where a CVE is fixed only once every
+ * affected package is.
+ */
 export interface Browse {
-  status: 'fixed' | 'open' | 'all'
+  status: 'timed' | 'fixed' | 'open' | 'all'
   distro: string           // '' = every selected distribution
   severity: string         // 'all' or one severity
   min: string              // days, inclusive; '' = no lower bound
   max: string              // days, exclusive; '' = no upper bound
   undated: boolean         // only fixes that carry no date (fixed only)
   state: string            // one tracker status of an open CVE (see openStates), '' = any (open only)
-  month: string            // one 'YYYY-MM' of CVE publication, '' = the whole range
-  anyDate: boolean         // CVEs published at any time, not only in the date range (what the backlog counts)
-  unreported: boolean      // include open CVEs a scanner does not report (the backlog does; time to fix does not)
+  month: string            // one 'YYYY-MM', '' = the whole range: on the charts' month basis for timed fixes, of CVE publication otherwise
+  anyDate: boolean         // CVEs published at any time, not only in the date range (what the backlog counts); not for timed fixes
+  unreported: boolean      // include open CVEs a scanner does not report (the backlog does; the charts do not)
+  pkg: string              // one package, by its exact name; '' = any
   q: string                // CVE ID or package name
   sort: SortKey
   dir: 'asc' | 'desc'
@@ -22,8 +30,8 @@ export interface Browse {
 }
 
 export const browseDefaults: Browse = {
-  status: 'fixed', distro: '', severity: 'all', min: '', max: '', undated: false, state: '', month: '', anyDate: false, unreported: false,
-  q: '', sort: 'days', dir: 'desc', page: 0,
+  status: 'timed', distro: '', severity: 'all', min: '', max: '', undated: false, state: '', month: '', anyDate: false, unreported: false,
+  pkg: '', q: '', sort: 'days', dir: 'desc', page: 0,
 }
 
 /** What a chart hands over when one of its marks is selected. */
@@ -36,7 +44,7 @@ export function bucketRange(r: { min_days: number | null; max_days: number | nul
 
 const key: Record<keyof Browse, string> = {
   status: 'b_status', distro: 'b_distro', severity: 'b_severity', min: 'b_min', max: 'b_max', undated: 'b_undated', state: 'b_state',
-  month: 'b_month', anyDate: 'b_any', unreported: 'b_unreported', q: 'b_q', sort: 'b_sort', dir: 'b_dir', page: 'b_page',
+  month: 'b_month', anyDate: 'b_any', unreported: 'b_unreported', pkg: 'b_pkg', q: 'b_q', sort: 'b_sort', dir: 'b_dir', page: 'b_page',
 }
 
 function read(): Browse {
@@ -51,7 +59,7 @@ function read(): Browse {
   }
   const month = q.get(key.month) ?? ''
   return {
-    status: oneOf('status', ['fixed', 'open', 'all'] as const, 'fixed'),
+    status: oneOf('status', ['timed', 'fixed', 'open', 'all'] as const, 'timed'),
     distro: q.get(key.distro) ?? '',
     severity: q.get(key.severity) ?? 'all',
     min: number('min'), max: number('max'),
@@ -60,6 +68,7 @@ function read(): Browse {
     month: /^\d{4}-\d{2}$/.test(month) ? month : '',
     anyDate: q.get(key.anyDate) === '1',
     unreported: q.get(key.unreported) === '1',
+    pkg: q.get(key.pkg) ?? '',
     q: q.get(key.q) ?? '',
     sort: oneOf('sort', ['days', 'published', 'fixed', 'severity'] as const, 'days'),
     dir: oneOf('dir', ['asc', 'desc'] as const, 'desc'),
@@ -81,6 +90,21 @@ function write(b: Browse) {
 
 export function isDefaultBrowse(b: Browse): boolean {
   return (Object.keys(browseDefaults) as (keyof Browse)[]).every(k => b[k] === browseDefaults[k])
+}
+
+/** A chart mark opens the record browser on exactly what the mark counted, and brings it into view. */
+export function useDrill(replace: (next: Partial<Browse>) => void): Drill {
+  return useCallback((to: Partial<Browse>) => {
+    replace(to)
+    requestAnimationFrame(() => {
+      const heading = document.getElementById('browse-h')
+      if (!heading) return
+      const bar = document.querySelector<HTMLElement>('.filters')
+      const top = heading.getBoundingClientRect().top + window.scrollY - (bar?.offsetHeight ?? 0) - 24
+      window.scrollTo({ top, behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' })
+      heading.focus({ preventScroll: true })
+    })
+  }, [replace])
 }
 
 /** The browser's state lives in the URL next to the filters, so a list can be shared and restored. */

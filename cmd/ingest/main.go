@@ -5,6 +5,7 @@
 //	ingest advisories [ids...]  bulk load of every (or the named) distro(s)
 //	ingest sync [ids...]        incremental refresh where the distro has an index feed
 //	ingest fix-dates [ids...]   date the fixes of untimed advisories (distros with a fix_dates source)
+//	ingest fixtimes [ids...]    derive fix times a feed does not publish (distros with a fix_times source)
 //	ingest triage [ids...]      load the tracker's status of unfixed CVEs (distros with a triage source)
 //	ingest aggregate            rebuild fact tables and monthly roll-ups
 //	ingest all                  cve + advisories + aggregate
@@ -35,7 +36,7 @@ func main() {
 	tempDir := flag.String("temp-dir", envOr("VULNVIZ_TEMP", os.TempDir()), "scratch directory for downloads")
 	skipAgg := flag.Bool("no-aggregate", false, "do not rebuild derived tables after loading")
 	flag.Usage = func() {
-		fmt.Fprintln(os.Stderr, "usage: ingest [flags] <cve|advisories|sync|fix-dates|triage|aggregate|all|migrate> [distro ids...]")
+		fmt.Fprintln(os.Stderr, "usage: ingest [flags] <cve|advisories|sync|fix-dates|fixtimes|triage|aggregate|all|migrate> [distro ids...]")
 		flag.PrintDefaults()
 	}
 	flag.Parse()
@@ -99,8 +100,17 @@ func main() {
 			failed = true
 		}
 	}
+	// Fix times derived outside the feed are refreshed after every load of
+	// the distro, so newly listed fixed versions get a time straight away.
+	syncFixTimes := func(d config.Distro) {
+		if err := fixtimes.Sync(ctx, conn, d, *tempDir); err != nil {
+			slog.Error("fix times failed", "distro", d.ID, "err", err)
+			failed = true
+		}
+	}
 	afterLoad := func(d config.Distro) {
 		loadTriage(d)
+		syncFixTimes(d)
 		if d.FixDates == nil {
 			return
 		}
@@ -157,6 +167,16 @@ func main() {
 				slog.Error("fix date lookup failed", "distro", d.ID, "err", err)
 				failed = true
 			}
+		}
+	case "fixtimes":
+		for _, d := range selected() {
+			if d.FixTimes == nil {
+				if len(args) > 0 {
+					slog.Info("no fix_times source; nothing to do", "distro", d.ID)
+				}
+				continue
+			}
+			syncFixTimes(d)
 		}
 	case "triage":
 		for _, d := range selected() {

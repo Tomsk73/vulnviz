@@ -16,11 +16,11 @@ func TestParseRecordParams(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if rp.Status != "fixed" || rp.Sort != "days" || !rp.Desc || rp.Limit != defaultRecordLimit || rp.Offset != 0 || rp.MinDays != nil || rp.MaxDays != nil || rp.AnyDate || rp.Reported {
+	if rp.Status != "timed" || rp.Sort != "days" || !rp.Desc || rp.Limit != defaultRecordLimit || rp.Offset != 0 || rp.MinDays != nil || rp.MaxDays != nil || rp.AnyDate || rp.Reported {
 		t.Fatalf("defaults wrong: %+v", rp)
 	}
 
-	rp, err = parseRecordParams(httptest.NewRequest("GET", "/x?status=open&scope=all&min_days=90&max_days=365&sort=published&order=asc&limit=25&offset=50&q=openssl", nil))
+	rp, err = parseRecordParams(httptest.NewRequest("GET", "/x?status=open&any_date=true&min_days=90&max_days=365&sort=published&order=asc&limit=25&offset=50&q=openssl", nil))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -37,7 +37,7 @@ func TestParseRecordParams(t *testing.T) {
 	}
 
 	// A month of CVE publication applies to open records as much as to fixed
-	// ones, and "reported" keeps what the time-to-fix charts count.
+	// ones, and "reported" keeps what the fixed-and-open charts count.
 	rp, err = parseRecordParams(httptest.NewRequest("GET", "/x?status=open&month=2025-01&reported=true", nil))
 	if err != nil || rp.Month == nil || !rp.Reported {
 		t.Fatalf("open month: %+v %v", rp, err)
@@ -45,12 +45,17 @@ func TestParseRecordParams(t *testing.T) {
 	if rp, err = parseRecordParams(httptest.NewRequest("GET", "/x?status=all&sort=fixed", nil)); err != nil || rp.Status != "all" {
 		t.Fatalf("status all: %+v %v", rp, err)
 	}
+	// A package named exactly, as a row of the package breakdown opens it.
+	if rp, err = parseRecordParams(httptest.NewRequest("GET", "/x?status=timed&package=openssl&sort=fixed", nil)); err != nil || rp.Package != "openssl" || rp.PkgLike != "" {
+		t.Fatalf("exact package: %+v %v", rp, err)
+	}
 
 	for _, bad := range []string{
 		"?status=closed", "?min_days=abc", "?max_days=NaN", "?min_days=90&max_days=30", "?min_days=30&max_days=30",
 		"?undated=true&min_days=1", "?status=open&undated=true", "?month=2025-13", "?sort=package", "?status=open&sort=fixed",
 		"?order=up", "?limit=0", "?limit=5000", "?offset=-1", "?q=" + strings.Repeat("a", 201),
-		"?state=no-dsa", "?status=fixed&state=ignored", "?status=open&state=fixed", "?scope=recent",
+		"?state=no-dsa", "?status=fixed&state=ignored", "?status=open&state=fixed", "?undated=true", "?status=timed&undated=true",
+		"?any_date=true", "?status=timed&any_date=true", "?package=" + strings.Repeat("a", 201),
 	} {
 		if _, err := parseRecordParams(httptest.NewRequest("GET", "/x"+bad, nil)); err == nil {
 			t.Errorf("expected error for %s", bad)
@@ -77,11 +82,12 @@ func TestRecordState(t *testing.T) {
 // packages a CVE is judged on.
 func TestUnitSource(t *testing.T) {
 	for _, c := range []struct{ url, want, not string }{
-		{"?unit=package", "FROM fact_cve_pkg WHERE", "GROUP BY"},
-		{"?unit=cve", "FROM fact_cve WHERE", "GROUP BY"},
-		{"?unit=cve&ecosystem=Debian:13", "FROM fact_cve_pkg WHERE", "FROM fact_cve WHERE"},
-		{"?unit=cve&q=openssl", "GROUP BY distro, cve_id", "FROM fact_cve WHERE"},
-		{"?unit=cve&q=CVE-2024-3094", "FROM fact_cve WHERE", "GROUP BY"},
+		{"?status=all&unit=package", "FROM fact_cve_pkg WHERE", "GROUP BY"},
+		{"?status=all&unit=cve", "FROM fact_cve WHERE", "GROUP BY"},
+		{"?status=all&unit=cve&ecosystem=Debian:13", "FROM fact_cve_pkg WHERE", "FROM fact_cve WHERE"},
+		{"?status=all&unit=cve&q=openssl", "GROUP BY distro, cve_id", "FROM fact_cve WHERE"},
+		{"?status=all&unit=cve&package=openssl", "GROUP BY distro, cve_id", "FROM fact_cve WHERE"},
+		{"?status=all&unit=cve&q=CVE-2024-3094", "FROM fact_cve WHERE", "GROUP BY"},
 	} {
 		r := httptest.NewRequest("GET", "/x"+c.url, nil)
 		p, _ := parseParams(r)
@@ -95,12 +101,122 @@ func TestUnitSource(t *testing.T) {
 		}
 	}
 	// The date range scopes a list unless it is lifted; the backlog lifts it.
-	for url, ranged := range map[string]bool{"?status=open": true, "?status=open&scope=all": false, "?status=fixed": true} {
+	for url, ranged := range map[string]bool{"?status=open": true, "?status=open&any_date=true": false, "?status=fixed": true} {
 		r := httptest.NewRequest("GET", "/x"+url, nil)
 		p, _ := parseParams(r)
 		rp, _ := parseRecordParams(r)
 		if q, _, _, _ := recordQueries(p, rp); strings.Contains(q, "cve_published >= ") != ranged {
 			t.Errorf("%s: ranged = %v, want %v\n%s", url, !ranged, ranged, q)
+		}
+	}
+}
+
+// Timed fixes come from the fixes themselves: a package's dated fix, or a
+// CVE's first one, placed in the date range by the month basis and the scope.
+func TestFixSource(t *testing.T) {
+	for _, c := range []struct {
+		url       string
+		want, not []string
+	}{
+		// By fix month, CVEs published in the range: both dates are tested.
+		{"?unit=cve", []string{"FROM fact_cve WHERE", "first_fix_time IS NOT NULL", "first_fix_time >= ", "cve_published >= ", "first_fix_days AS days"}, []string{"GROUP BY"}},
+		{"?unit=package", []string{"FROM fact_cve_pkg WHERE", "fix_time IS NOT NULL", "fix_time >= ", "cve_published >= "}, []string{"first_fix", "GROUP BY"}},
+		// Any CVE age: only the fix date places a fix.
+		{"?unit=cve&scope=all", []string{"first_fix_time >= "}, []string{"cve_published >= "}},
+		{"?unit=package&scope=all", []string{"fix_time >= "}, []string{"cve_published >= "}},
+		// By CVE month: only the CVE's publication does, whatever the scope.
+		{"?unit=cve&basis=cve_month&scope=all", []string{"cve_published >= ", "first_fix_time IS NOT NULL"}, []string{"first_fix_time >= "}},
+		{"?unit=package&basis=cve_month", []string{"cve_published >= ", "fix_time IS NOT NULL"}, []string{"fix_time >= "}},
+		// A release or package filter: the first fix among the matching
+		// packages is found before its date is tested.
+		{"?unit=cve&ecosystem=Debian:12", []string{"GROUP BY distro, cve_id) r WHERE first_fix_time IS NOT NULL AND first_fix_time >= "}, []string{"FROM fact_cve WHERE"}},
+		{"?unit=cve&package=openssl&scope=all", []string{"package = ", "GROUP BY distro, cve_id) r WHERE first_fix_time IS NOT NULL AND first_fix_time >= "}, []string{"cve_published >= "}},
+	} {
+		r := httptest.NewRequest("GET", "/x"+c.url, nil)
+		p, err := parseParams(r)
+		if err != nil {
+			t.Fatal(err)
+		}
+		rp, err := parseRecordParams(r)
+		if err != nil {
+			t.Fatal(err)
+		}
+		q, _, _, _ := recordQueries(p, rp)
+		for _, w := range c.want {
+			if !strings.Contains(q, w) {
+				t.Errorf("%s: want %q in\n%s", c.url, w, q)
+			}
+		}
+		for _, n := range c.not {
+			if strings.Contains(q, n) {
+				t.Errorf("%s: want no %q in\n%s", c.url, n, q)
+			}
+		}
+	}
+	// A month narrows a list of timed fixes on the charts' month basis.
+	for url, col := range map[string]string{"?month=2025-03": "fix_time", "?month=2025-03&basis=cve_month": "cve_published", "?status=open&month=2025-03": "cve_published"} {
+		r := httptest.NewRequest("GET", "/x"+url, nil)
+		p, _ := parseParams(r)
+		rp, err := parseRecordParams(r)
+		if err != nil {
+			t.Fatal(err)
+		}
+		q, args, _, _ := recordQueries(p, rp)
+		if want := fmt.Sprintf("%s >= $%d AND %s < $%d", col, len(args)-1, col, len(args)); !strings.Contains(q, want) {
+			t.Errorf("%s: want %q in\n%s", url, want, q)
+		}
+	}
+}
+
+// Without derived fix dates the same sources read the packages with those
+// dates removed, and a CVE that has any is rolled up again from them.
+func TestSourcesWithoutDerived(t *testing.T) {
+	const published = "CASE WHEN fix_time_derived THEN NULL ELSE fix_time END AS fix_time"
+	for _, c := range []struct {
+		url       string
+		want, not []string
+	}{
+		{"?status=all&unit=package", []string{published, "FROM fact_cve_pkg) k WHERE"}, []string{"UNION ALL"}},
+		{"?status=all&unit=cve", []string{"FROM fact_cve WHERE", "AND NOT fix_time_derived UNION ALL", published,
+			"IN (SELECT distro, cve_id FROM fact_cve WHERE fix_time_derived) GROUP BY distro, cve_id"}, nil},
+		{"?status=all&unit=cve&ecosystem=Alpine:v3.20", []string{published, "FROM fact_cve_pkg) k WHERE", "GROUP BY distro, cve_id"}, []string{"UNION ALL"}},
+		{"?unit=package", []string{published, "FROM fact_cve_pkg) k WHERE", "fix_time IS NOT NULL"}, []string{"UNION ALL"}},
+		{"?unit=cve", []string{"AND NOT fix_time_derived UNION ALL", published, ") r WHERE first_fix_time IS NOT NULL AND first_fix_time >= "}, nil},
+		{"?unit=cve&package=xz", []string{published, "GROUP BY distro, cve_id) r WHERE first_fix_time IS NOT NULL"}, []string{"UNION ALL"}},
+	} {
+		for _, derived := range []bool{false, true} {
+			url := c.url
+			if !derived {
+				url += "&derived=false"
+			}
+			r := httptest.NewRequest("GET", "/x"+url, nil)
+			p, err := parseParams(r)
+			if err != nil {
+				t.Fatal(err)
+			}
+			rp, err := parseRecordParams(r)
+			if err != nil {
+				t.Fatal(err)
+			}
+			q, args, _, _ := recordQueries(p, rp)
+			checkBinds(t, url, q, args)
+			if derived {
+				// With them, nothing is rewritten.
+				if strings.Contains(q, "CASE WHEN fix_time_derived") || strings.Contains(q, "UNION ALL") {
+					t.Errorf("%s: derived dates should be read as stored\n%s", url, q)
+				}
+				continue
+			}
+			for _, w := range c.want {
+				if !strings.Contains(q, w) {
+					t.Errorf("%s: want %q in\n%s", url, w, q)
+				}
+			}
+			for _, n := range c.not {
+				if strings.Contains(q, n) {
+					t.Errorf("%s: want no %q in\n%s", url, n, q)
+				}
+			}
 		}
 	}
 }
@@ -136,7 +252,7 @@ func TestEdgeBounds(t *testing.T) {
 		return strconv.FormatFloat(*v, 'f', -1, 64)
 	}
 	var got []string
-	for i := 0; i < facts.BucketUndated; i++ {
+	for i := range ttrBucketNames {
 		lo, hi := edgeBounds(ttrEdges, i)
 		got = append(got, show(lo)+":"+show(hi))
 	}
@@ -155,36 +271,44 @@ func TestEdgeBounds(t *testing.T) {
 
 var placeholderRe = regexp.MustCompile(`\$(\d+)`)
 
-// Each statement must reference exactly the arguments it is sent: PostgreSQL
-// rejects a bind with unused or missing parameters.
-func TestRecordQueriesBindEveryArg(t *testing.T) {
-	check := func(name, q string, args []any) {
-		t.Helper()
-		seen := map[int]bool{}
-		for _, m := range placeholderRe.FindAllStringSubmatch(q, -1) {
-			n, _ := strconv.Atoi(m[1])
-			seen[n] = true
-		}
-		for i := 1; i <= len(args); i++ {
-			if !seen[i] {
-				t.Errorf("%s: $%d is never used\n%s", name, i, q)
-			}
-		}
-		if len(seen) != len(args) {
-			t.Errorf("%s: %d placeholders for %d args\n%s", name, len(seen), len(args), q)
+// checkBinds fails unless a statement references exactly the arguments it is
+// sent: PostgreSQL rejects a bind with unused or missing parameters.
+func checkBinds(t *testing.T, name, q string, args []any) {
+	t.Helper()
+	seen := map[int]bool{}
+	for _, m := range placeholderRe.FindAllStringSubmatch(q, -1) {
+		n, _ := strconv.Atoi(m[1])
+		seen[n] = true
+	}
+	for i := 1; i <= len(args); i++ {
+		if !seen[i] {
+			t.Errorf("%s: $%d is never used\n%s", name, i, q)
 		}
 	}
-	for _, status := range []string{"fixed", "open", "all"} {
+	if len(seen) != len(args) {
+		t.Errorf("%s: %d placeholders for %d args\n%s", name, len(seen), len(args), q)
+	}
+}
+
+func TestRecordQueriesBindEveryArg(t *testing.T) {
+	for _, status := range []string{"timed", "fixed", "open", "all"} {
 		for _, unit := range []string{"cve", "package"} {
 			extras := []string{
 				"", "&ecosystem=Ubuntu:24.04*", "&q=openssl", "&q=CVE-2024-3094", "&q=cve-2024-3", "&min_days=90", "&min_days=30&max_days=90",
-				"&severity=critical,high", "&scope=all", "&reported=true&month=2025-03", "&ecosystem=Debian:12&q=ssl&max_days=0&sort=severity&order=asc",
+				"&severity=critical,high", "&package=openssl", "&package=openssl&ecosystem=Debian:12&month=2025-03",
+				"&ecosystem=Debian:12&q=ssl&max_days=0&sort=severity&order=asc",
+				"&derived=false", "&derived=false&ecosystem=Alpine:v3.20&q=xz", "&derived=false&scope=all&q=CVE-2024-3094",
 			}
-			if status == "fixed" {
-				extras = append(extras, "&undated=true", "&undated=true&q=ssl&sort=fixed")
-			}
-			if status == "open" {
-				extras = append(extras, "&state=no-dsa", "&state=none&min_days=90&scope=all", "&state=unanalysed&q=ssl&ecosystem=Debian:13")
+			switch status {
+			case "timed":
+				extras = append(extras, "&scope=all", "&basis=cve_month", "&basis=cve_month&scope=all&month=2025-03", "&scope=all&ecosystem=Debian:12&q=ssl",
+					"&month=2025-03&max_days=0&sort=fixed")
+			case "fixed":
+				extras = append(extras, "&undated=true", "&undated=true&q=ssl&sort=fixed", "&any_date=true", "&reported=true&month=2025-03")
+			case "open":
+				extras = append(extras, "&state=no-dsa", "&state=none&min_days=90&any_date=true", "&state=unanalysed&q=ssl&ecosystem=Debian:13", "&reported=true&month=2025-03")
+			default:
+				extras = append(extras, "&any_date=true", "&reported=true&month=2025-03")
 			}
 			for _, extra := range extras {
 				url := fmt.Sprintf("/api/v1/records?distros=debian,ubuntu&from=2025-01&to=2025-12&status=%s&unit=%s%s", status, unit, extra)
@@ -198,8 +322,8 @@ func TestRecordQueriesBindEveryArg(t *testing.T) {
 					t.Fatal(err)
 				}
 				countQ, countArgs, pageQ, pageArgs := recordQueries(p, rp)
-				check(url+" count", countQ, countArgs)
-				check(url+" page", pageQ, pageArgs)
+				checkBinds(t, url+" count", countQ, countArgs)
+				checkBinds(t, url+" page", pageQ, pageArgs)
 			}
 		}
 	}
@@ -207,10 +331,12 @@ func TestRecordQueriesBindEveryArg(t *testing.T) {
 
 func TestRecordOrder(t *testing.T) {
 	for _, c := range []struct{ url, want string }{
+		{"?unit=cve", "days DESC NULLS LAST, distro, cve_id"},
+		{"?unit=package&sort=fixed", "fix_time DESC NULLS LAST, distro, cve_id, ecosystem, package"},
 		{"?status=fixed&unit=cve", "days DESC NULLS LAST, distro, cve_id"},
 		{"?status=open&unit=cve", "days DESC NULLS LAST, distro, cve_id"},
-		{"?status=open&order=asc", "days ASC NULLS LAST, distro, cve_id, ecosystem, package"},
-		{"?status=fixed&sort=fixed&order=asc", "fix_time ASC NULLS LAST, distro, cve_id, ecosystem, package"},
+		{"?status=open&unit=package&order=asc", "days ASC NULLS LAST, distro, cve_id, ecosystem, package"},
+		{"?status=fixed&unit=package&sort=fixed&order=asc", "fix_time ASC NULLS LAST, distro, cve_id, ecosystem, package"},
 		{"?status=all&sort=published&unit=cve", "cve_published DESC, distro, cve_id"},
 	} {
 		r := httptest.NewRequest("GET", "/x"+c.url, nil)

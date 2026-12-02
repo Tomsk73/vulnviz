@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 
 export interface DistroInfo {
   id: string; name: string; homepage: string | null; notes: string | null
-  rules: { fix_time_basis?: string; trusted_kinds?: string[]; max_id_year_gap?: number; ecosystem_prefix?: string; fix_dates?: string; released_only?: boolean }
+  rules: { fix_time_basis?: string; trusted_kinds?: string[]; max_id_year_gap?: number; ecosystem_prefix?: string; fix_dates?: string; fix_time_source?: string; released_only?: boolean }
   advisories: number
   /** A CVE is fixed once every package a scanner reports is fixed, and open until then; unreported ones are open but no scanner reports them. */
   fixed_cves: number; open_cves: number; unreported_cves: number
@@ -48,7 +48,7 @@ export interface Ecosystem { ecosystem: string; packages: number }
 /** One affected package in one release of one distribution. days as in RecordRow (negative when the fix came before publication). */
 export interface CVEPackage {
   distro: string; ecosystem: string; package: string; status: 'fixed' | 'open'; advisory_id: string
-  fix_time: string | null; days: number | null; state?: string; state_note?: string; reported: boolean
+  fix_time: string | null; fix_time_derived?: boolean; days: number | null; state?: string; state_note?: string; reported: boolean
 }
 export interface CVEDetail {
   id: string; state: string; published: string | null; title: string | null; description: string | null

@@ -25,6 +25,9 @@ type params struct {
 	Basis      string    // fix_month | cve_month
 	Ecosystem  string    // exact or prefix (trailing *)
 	Recent     bool      // time to fix: only CVEs published inside [From, To)
+	// Derived includes the fix dates vulnviz derived itself for feeds that
+	// publish none (fix_times). When false those fixes count as undated.
+	Derived bool
 }
 
 func parseMonth(s string, end bool) (time.Time, error) {
@@ -42,7 +45,7 @@ func parseMonth(s string, end bool) (time.Time, error) {
 
 func parseParams(r *http.Request) (params, error) {
 	q := r.URL.Query()
-	p := params{Unit: "cve", Basis: "fix_month", Recent: true}
+	p := params{Unit: "cve", Basis: "fix_month", Recent: true, Derived: true}
 	if v := q.Get("distros"); v != "" {
 		for _, d := range strings.Split(v, ",") {
 			if d = strings.TrimSpace(d); d != "" {
@@ -95,6 +98,13 @@ func parseParams(r *http.Request) (params, error) {
 		p.Recent = false
 	default:
 		return p, fmt.Errorf("scope must be recent or all")
+	}
+	switch q.Get("derived") {
+	case "", "true", "1":
+	case "false", "0":
+		p.Derived = false
+	default:
+		return p, fmt.Errorf("derived must be true or false")
 	}
 	p.Ecosystem = strings.TrimSpace(q.Get("ecosystem"))
 	return p, nil

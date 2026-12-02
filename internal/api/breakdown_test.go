@@ -41,6 +41,7 @@ func TestBreakdownQuery(t *testing.T) {
 		for _, extra := range []string{
 			"", "&by=package", "&ecosystem=Debian:12", "&severity=critical,high", "&scope=all", "&basis=cve_month",
 			"&basis=cve_month&scope=all", "&by=package&scope=all&ecosystem=Debian:12&severity=high",
+			"&derived=false", "&derived=false&by=package&scope=all",
 		} {
 			url := "&unit=" + unit + extra
 			q, args := build(url)

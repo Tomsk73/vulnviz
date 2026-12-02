@@ -4,6 +4,7 @@ import { Filters, apiParams, releaseOf } from '../filters'
 import { distroColor, severityLabel } from '../palette'
 import { days, int, monthLabel } from '../format'
 import { DistroLink } from '../route'
+import { DerivedMark, DerivedNote, DerivedToggle, derivedDistros } from './Derived'
 
 /** "11,895 timed · 53% already fixed": fixes timed after publication, and the share that shipped before it. */
 export function timedText(r: MTTRPoint): string {
@@ -13,7 +14,7 @@ export function timedText(r: MTTRPoint): string {
   return `${int(after)} timed · ${share < 1 ? '<1' : share.toFixed(0)}% already fixed`
 }
 
-export function Hero({ f, distros, selected }: { f: Filters; distros: DistroInfo[]; selected: string[] }) {
+export function Hero({ f, update, distros, selected }: { f: Filters; update: (p: Partial<Filters>) => void; distros: DistroInfo[]; selected: string[] }) {
   const params = apiParams(f, selected)
   const { data, loading, error } = useGet<{ rows: MTTRPoint[] }>('/api/v1/mttr/summary', params)
   const rows = useMemo(() => {
@@ -30,6 +31,9 @@ export function Hero({ f, distros, selected }: { f: Filters; distros: DistroInfo
   const eco = releaseOf(f)
   const range = `${monthLabel(f.from)} to ${monthLabel(f.to)}`
   const byCve = f.unit === 'cve'
+  // Distributions in view whose fix times vulnviz derives itself.
+  const derived = derivedDistros(distros, selected)
+  const isDerived = (id: string) => f.derived && derived.some(d => d.id === id)
 
   return (
     <section className="hero" aria-labelledby="hero-h">
@@ -43,12 +47,13 @@ export function Hero({ f, distros, selected }: { f: Filters; distros: DistroInfo
         What is not fixed yet takes no part in this figure: it is counted under “Fixed and still open” and “Open right now” below.
         Select a distribution to dig into its figures.
       </p>
+      {derived.length > 0 && <DerivedToggle f={f} update={update} />}
       {error && <p className="error">Could not load the summary: {error}</p>}
       <div className="rank" style={loading ? { opacity: 0.55 } : undefined}>
         {rows.map(({ id, name, r }) => (
           <div key={id} style={{ display: 'contents' }}>
             <div className="name" style={{ ['--c' as string]: distroColor(id) }}>
-              <i /><DistroLink id={id} title={`Open ${name}'s page`}>{name}<span aria-hidden> ›</span></DistroLink>
+              <i /><DistroLink id={id} title={`Open ${name}'s page`}>{name}<span aria-hidden> ›</span></DistroLink>{isDerived(id) && <DerivedMark />}
               <small>{r ? timedText(r) : ''}</small>
             </div>
             <div className="bar" style={{ ['--c' as string]: distroColor(id) }}>
@@ -69,6 +74,7 @@ export function Hero({ f, distros, selected }: { f: Filters; distros: DistroInfo
         dates the upload of a fix shows more of them than one that dates its advisory. Distributions whose feeds carry no fix
         timestamps show no bar; see "How each feed is read" below.
       </p>
+      {f.derived && derived.length > 0 && <DerivedNote derived={derived} />}
     </section>
   )
 }

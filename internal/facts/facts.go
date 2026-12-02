@@ -13,6 +13,10 @@
 // shipped and carry a real date: each package's fix, or a CVE's first fix.
 // What is fixed and what is still open is counted over everything a scanner
 // reports, and there a CVE is fixed only once every affected package is.
+//
+// A fix date is either published by the distribution's own feed or derived by
+// vulnviz from public records outside it (the fix_times table). Derived dates
+// are marked, and every reading can be made without them.
 package facts
 
 import "strings"
@@ -97,6 +101,10 @@ const (
 // The first_fix columns are what time to fix is measured on: the earliest
 // fix of the CVE that carries a real date, in any package or release, whether
 // or not other packages are still open.
+//
+// fix_time_derived says that the fix date of at least one of the CVE's
+// packages was derived outside the feed (see DerivedSQL), so that the CVE
+// reads differently when derived dates are left out.
 var RollupCols = `
 	CASE WHEN bool_or(` + openSeen + `) THEN 'open' WHEN bool_or(status = 'fixed') THEN 'fixed' ELSE 'open' END AS status,
 	bool_or(scanner_visible) AS scanner_visible,
@@ -118,4 +126,23 @@ var RollupCols = `
 	(count(*) FILTER (WHERE package <> '' AND status = 'open'))::int AS open_packages,
 	min(fix_time) AS first_fix_time,
 	min(days) FILTER (WHERE fix_time IS NOT NULL) AS first_fix_days,
-	(array_agg(advisory_id ORDER BY fix_time, advisory_id) FILTER (WHERE fix_time IS NOT NULL))[1] AS first_fix_advisory`
+	(array_agg(advisory_id ORDER BY fix_time, advisory_id) FILTER (WHERE fix_time IS NOT NULL))[1] AS first_fix_advisory,
+	bool_or(fix_time_derived) AS fix_time_derived`
+
+// CVECols are fact_cve's columns in order: distro and cve_id, then RollupCols.
+const CVECols = `distro, cve_id, status, scanner_visible, advisory_id, kind, cve_published, fix_time, days,
+	severity, severity_source, cvss_score, state, state_note, packages, open_packages,
+	first_fix_time, first_fix_days, first_fix_advisory, fix_time_derived`
+
+// PkgCols are fact_cve_pkg's columns in order.
+const PkgCols = `distro, cve_id, ecosystem, package, status, scanner_visible, advisory_id, kind, cve_published, fix_time, days,
+	severity, severity_source, cvss_score, state, state_note, fix_time_derived`
+
+// PublishedPkgSQL is fact_cve_pkg as it reads when only the fix dates a
+// distribution publishes itself count: a fix whose date was derived is still
+// a fix, but an undated one.
+const PublishedPkgSQL = `(SELECT distro, cve_id, ecosystem, package, status, scanner_visible, advisory_id, kind, cve_published,
+	CASE WHEN fix_time_derived THEN NULL ELSE fix_time END AS fix_time,
+	CASE WHEN fix_time_derived THEN NULL ELSE days END AS days,
+	severity, severity_source, cvss_score, state, state_note, false AS fix_time_derived
+	FROM fact_cve_pkg)`

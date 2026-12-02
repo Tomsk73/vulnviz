@@ -3,8 +3,15 @@ import { distroColor } from '../palette'
 import { date, dateTime, int, share } from '../format'
 import { DistroLink } from '../route'
 
-/** How a feed's fixes are timed, in words. */
+/**
+ * How a feed's fixes are timed, in words. A source outside the feed
+ * (fix_time_source) overrides the advisory's own date wherever it has one.
+ */
 function fixTimeBasis(r: DistroInfo['rules']): string {
+  switch (r.fix_time_source) {
+    case 'aports_git': return 'derived: commit that landed the fixed version on the aports release branch'
+    case 'first_seen': return 'derived: when the fixed version first appeared, in vuln-list snapshots of the feed, else when vulnviz first saw it'
+  }
   const kinds = (r.trusted_kinds ?? []).filter(k => k !== '__none__')
   const parts = [r.fix_time_basis === 'component_event' ? 'per-component fixed event'
     : r.trusted_kinds?.length ? (kinds.length ? `publication date of ${kinds.join(', ')} advisories` : 'no usable fix dates in this feed')

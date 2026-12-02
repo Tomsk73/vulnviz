@@ -41,4 +41,16 @@ func TestParseParams(t *testing.T) {
 			t.Errorf("expected error for %s", bad)
 		}
 	}
+	// Derived fix dates are included unless they are asked to be left out.
+	if p, _ = parseParams(httptest.NewRequest("GET", "/x", nil)); !p.Derived {
+		t.Fatalf("derived fix times should be included by default: %+v", p)
+	}
+	for _, off := range []string{"false", "0"} {
+		if p, err = parseParams(httptest.NewRequest("GET", "/x?scope=all&derived="+off, nil)); err != nil || p.Derived {
+			t.Fatalf("derived=%s must leave derived times out: %+v %v", off, p, err)
+		}
+	}
+	if _, err = parseParams(httptest.NewRequest("GET", "/x?derived=maybe", nil)); err == nil {
+		t.Error("expected error for derived=maybe")
+	}
 }

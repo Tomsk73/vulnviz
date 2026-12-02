@@ -3,9 +3,10 @@ import { Filters, apiParams, fixNoun, fixWindow, releaseOf } from '../filters'
 import { Drill } from '../browse'
 import { severityLabel } from '../palette'
 import { days, int, monthLabel, share } from '../format'
+import { DerivedMark } from './Derived'
 
 /** The headline figures of one distribution: time to fix, then what is still open. Each count opens its list. */
-export function DistroSummary({ f, d, onDrill }: { f: Filters; d: DistroInfo; onDrill: Drill }) {
+export function DistroSummary({ f, d, onDrill, derived }: { f: Filters; d: DistroInfo; onDrill: Drill; derived?: boolean }) {
   const params = apiParams(f, [d.id])
   const summary = useGet<{ rows: MTTRPoint[] }>('/api/v1/mttr/summary', params)
   const affected = useGet<{ rows: MonthlyOutcome[] }>('/api/v1/affected/monthly', params)
@@ -36,7 +37,7 @@ export function DistroSummary({ f, d, onDrill }: { f: Filters; d: DistroInfo; on
       {error && <p className="error">Could not load the summary: {error}</p>}
       <div className="tiles">
         <div className="tile lead" style={dim(summary.loading)}>
-          <p className="t-label">Median days to fix</p>
+          <p className="t-label">Median days to fix{derived && <DerivedMark />}</p>
           <p className="t-value">{r?.median != null ? days(r.median) : '–'}</p>
           <p className="t-note">{r?.median != null ? <>90th percentile {days(r.p90, 0)} days · mean {days(r.mean)}</> : 'No fixes with a real fix date in this range'}</p>
         </div>

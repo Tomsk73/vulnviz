@@ -168,6 +168,59 @@ func TestFixSource(t *testing.T) {
 	}
 }
 
+// Without derived fix dates the same sources read the packages with those
+// dates removed, and a CVE that has any is rolled up again from them.
+func TestSourcesWithoutDerived(t *testing.T) {
+	const published = "CASE WHEN fix_time_derived THEN NULL ELSE fix_time END AS fix_time"
+	for _, c := range []struct {
+		url       string
+		want, not []string
+	}{
+		{"?status=all&unit=package", []string{published, "FROM fact_cve_pkg) k WHERE"}, []string{"UNION ALL"}},
+		{"?status=all&unit=cve", []string{"FROM fact_cve WHERE", "AND NOT fix_time_derived UNION ALL", published,
+			"IN (SELECT distro, cve_id FROM fact_cve WHERE fix_time_derived) GROUP BY distro, cve_id"}, nil},
+		{"?status=all&unit=cve&ecosystem=Alpine:v3.20", []string{published, "FROM fact_cve_pkg) k WHERE", "GROUP BY distro, cve_id"}, []string{"UNION ALL"}},
+		{"?unit=package", []string{published, "FROM fact_cve_pkg) k WHERE", "fix_time IS NOT NULL"}, []string{"UNION ALL"}},
+		{"?unit=cve", []string{"AND NOT fix_time_derived UNION ALL", published, ") r WHERE first_fix_time IS NOT NULL AND first_fix_time >= "}, nil},
+		{"?unit=cve&package=xz", []string{published, "GROUP BY distro, cve_id) r WHERE first_fix_time IS NOT NULL"}, []string{"UNION ALL"}},
+	} {
+		for _, derived := range []bool{false, true} {
+			url := c.url
+			if !derived {
+				url += "&derived=false"
+			}
+			r := httptest.NewRequest("GET", "/x"+url, nil)
+			p, err := parseParams(r)
+			if err != nil {
+				t.Fatal(err)
+			}
+			rp, err := parseRecordParams(r)
+			if err != nil {
+				t.Fatal(err)
+			}
+			q, args, _, _ := recordQueries(p, rp)
+			checkBinds(t, url, q, args)
+			if derived {
+				// With them, nothing is rewritten.
+				if strings.Contains(q, "CASE WHEN fix_time_derived") || strings.Contains(q, "UNION ALL") {
+					t.Errorf("%s: derived dates should be read as stored\n%s", url, q)
+				}
+				continue
+			}
+			for _, w := range c.want {
+				if !strings.Contains(q, w) {
+					t.Errorf("%s: want %q in\n%s", url, w, q)
+				}
+			}
+			for _, n := range c.not {
+				if strings.Contains(q, n) {
+					t.Errorf("%s: want no %q in\n%s", url, n, q)
+				}
+			}
+		}
+	}
+}
+
 func TestRecordSearch(t *testing.T) {
 	for _, c := range []struct{ q, cve, cveLike, pkgLike string }{
 		{"", "", "", ""},
@@ -244,6 +297,7 @@ func TestRecordQueriesBindEveryArg(t *testing.T) {
 				"", "&ecosystem=Ubuntu:24.04*", "&q=openssl", "&q=CVE-2024-3094", "&q=cve-2024-3", "&min_days=90", "&min_days=30&max_days=90",
 				"&severity=critical,high", "&package=openssl", "&package=openssl&ecosystem=Debian:12&month=2025-03",
 				"&ecosystem=Debian:12&q=ssl&max_days=0&sort=severity&order=asc",
+				"&derived=false", "&derived=false&ecosystem=Alpine:v3.20&q=xz", "&derived=false&scope=all&q=CVE-2024-3094",
 			}
 			switch status {
 			case "timed":

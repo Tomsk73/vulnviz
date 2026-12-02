@@ -12,7 +12,7 @@ const pathOf = (r: Route) => (r.page === 'distro' ? `/distro/${encodeURIComponen
 
 // The filters that carry from one page to another. A release filter and the
 // record browser's state belong to the page they were set on.
-const carried = ['from', 'to', 'distros', 'severity', 'unit', 'basis', 'scope']
+const carried = ['from', 'to', 'distros', 'severity', 'unit', 'basis', 'scope', 'derived']
 
 export function hrefFor(r: Route): string {
   const here = new URLSearchParams(location.search)

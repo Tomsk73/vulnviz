@@ -117,6 +117,12 @@ button, select, input { font: inherit; color: inherit; }
 /* The note sits on the track line, so it carries the page colour to stay readable. */
 .rank .empty { position: relative; color: var(--ink-3); font-size: 13.5px; background: var(--plane); padding-right: 10px; }
 .rank-foot { color: var(--ink-3); font-size: 12.5px; margin-top: 14px; }
+.derived-toggle { margin: -12px 0 20px; }
+.derived-mark { color: var(--ink-2); font-weight: 600; margin-left: -6px; }
+.derived-note { max-width: 80ch; line-height: 1.5; }
+.derived-note p { margin: 0 0 6px; }
+.derived-note ul { margin: 0 0 6px; padding-left: 18px; }
+.derived-note b { color: var(--ink-2); }
 
 /* Charts --------------------------------------------------------------- */
 .chart { position: relative; background: var(--surface); border: 1px solid var(--ring); border-radius: 10px; padding: 14px 14px 8px; }

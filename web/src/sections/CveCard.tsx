@@ -4,7 +4,7 @@ import { date, dateTime, days } from '../format'
 
 /** "Fixed 12 Mar 2025", "Fixed, date not known", "Not fixed: no advisory planned". */
 function statusText(p: CVEPackage): string {
-  if (p.status === 'fixed') return p.fix_time ? `Fixed ${date(p.fix_time)}` : 'Fixed, date not known'
+  if (p.status === 'fixed') return p.fix_time ? `Fixed ${date(p.fix_time)}${p.fix_time_derived ? ' (derived date)' : ''}` : 'Fixed, date not known'
   return p.state ? `Not fixed: ${openStateLabel[p.state].toLowerCase()}` : 'Not fixed'
 }
 

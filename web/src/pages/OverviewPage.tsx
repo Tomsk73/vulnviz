@@ -23,7 +23,7 @@ export function OverviewPage({ f, update, distros }: { f: Filters; update: (p: P
   return (
     <>
       <FilterBar f={f} update={update} distros={distros} />
-      <Hero f={f} distros={distros} selected={selected} />
+      <Hero f={f} update={update} distros={distros} selected={selected} />
       <FixesSection f={f} distros={distros} selected={selected} onDrill={drill} />
       <MttrSection f={f} distros={distros} selected={selected} />
       <DistributionSection f={f} distros={distros} selected={selected} onDrill={drill} />

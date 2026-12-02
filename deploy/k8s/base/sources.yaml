@@ -40,10 +40,15 @@ distros:
     homepage: https://advisory.echohq.com/
     notes: >-
       Echo publishes one OSV record per CVE and package. Its published time
-      falls within a day of the CVE's own publication for over 90% of records,
-      so it marks when Echo began tracking the CVE rather than when a fix
-      shipped. Its fixes therefore carry no date: Echo shows what is fixed and
-      what is still open, but has no time-to-fix figures.
+      falls within a day of the CVE's own publication for over 90% of records
+      and its modified time is shared by the whole feed, so neither dates a
+      fix. The fix time is instead derived: when a fixed version first
+      appeared, for OS packages in Aqua Security's vuln-list snapshots of
+      Echo's data (several a day since November 2025), otherwise when vulnviz
+      first saw it in the feed. Fixes already listed in the oldest snapshot
+      have no date: they count as fixed but not towards time to fix. A fix for
+      an old CVE in a package Echo has only just added is timed from when it
+      appeared.
     bulk:
       type: osv_zip
       url: https://osv-vulnerabilities.storage.googleapis.com/Echo/all.zip
@@ -54,6 +59,13 @@ distros:
     rules:
       fix_time_basis: published
       trusted_kinds: [__none__]
+    fix_times:
+      type: first_seen
+      history:
+        url: https://github.com/aquasecurity/vuln-list.git
+        path: echo
+        since: "2025-11-20"
+        ecosystem: Echo
 
   - id: dhi
     name: Docker Hardened Images
@@ -158,12 +170,19 @@ distros:
     name: Alpine
     homepage: https://secdb.alpinelinux.org/
     notes: >-
-      Alpine's secdb has no advisory dates; OSV records use the CVE publication
-      date, so its fixes carry no date and it has no time-to-fix figures.
-    enabled: false
+      Alpine's secdb lists the package version that fixed each CVE per release
+      but no dates, and its OSV records carry the CVE's publication date. The
+      fix time is instead derived: the commit time at which that version first
+      landed on the release's aports branch (3.20-stable for v3.20); versions
+      inherited from master when the branch was cut keep their master time.
+      Commit time precedes the published package by the build delay, usually
+      hours. Fixed versions that cannot be traced in aports have no date.
     bulk:
       type: osv_zip
       url: https://osv-vulnerabilities.storage.googleapis.com/Alpine/all.zip
     rules:
       fix_time_basis: published
       trusted_kinds: [__none__]
+    fix_times:
+      type: aports_git
+      url: https://gitlab.alpinelinux.org/alpine/aports.git

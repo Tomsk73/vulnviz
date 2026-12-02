@@ -66,6 +66,35 @@ func inRange(col string, p params, b *argBuilder) []string {
 	return []string{col + " >= " + b.add(p.From), col + " < " + b.add(p.To)}
 }
 
+// pkgFacts is the package-level facts as the request reads them: every fix
+// date, or only the ones a distribution publishes itself, with the fixes
+// whose date vulnviz derived left undated.
+func pkgFacts(p params) string {
+	if p.Derived {
+		return "fact_cve_pkg"
+	}
+	return facts.PublishedPkgSQL + " k"
+}
+
+// cveFacts returns a subquery of the stored CVE-level facts that satisfy cond,
+// which may only test distro, cve_id and cve_published. Without derived fix
+// dates a CVE that has any is rolled up again from its packages, their derived
+// dates removed; every other CVE reads as stored.
+func cveFacts(p params, cond string) string {
+	if p.Derived {
+		return "(SELECT * FROM fact_cve WHERE " + cond + ")"
+	}
+	return "(SELECT " + facts.CVECols + " FROM fact_cve WHERE " + cond + " AND NOT fix_time_derived" +
+		" UNION ALL SELECT distro, cve_id, " + facts.RollupCols + " FROM " + pkgFacts(p) + " WHERE " + cond +
+		" AND (distro, cve_id) IN (SELECT distro, cve_id FROM fact_cve WHERE fix_time_derived) GROUP BY distro, cve_id)"
+}
+
+// cveRollup returns a subquery that rolls the package-level facts satisfying
+// cond up to one row per CVE.
+func cveRollup(p params, cond string) string {
+	return "(SELECT distro, cve_id, " + facts.RollupCols + " FROM " + pkgFacts(p) + " WHERE " + cond + " GROUP BY distro, cve_id)"
+}
+
 // unitSource returns a subquery with one row per unit of the requested kind,
 // fixed or open: a package in a release (fact_cve_pkg), or a CVE (fact_cve).
 // It is what the counts of fixed and open, the backlog and their lists read.
@@ -83,11 +112,11 @@ func unitSource(p params, n narrow, ranged bool, b *argBuilder) string {
 	cond := strings.Join(where, " AND ")
 	switch {
 	case p.Unit == "package":
-		return "(SELECT * FROM fact_cve_pkg WHERE " + cond + ")"
+		return "(SELECT * FROM " + pkgFacts(p) + " WHERE " + cond + ")"
 	case !packages:
-		return "(SELECT * FROM fact_cve WHERE " + cond + ")"
+		return cveFacts(p, cond)
 	}
-	return "(SELECT distro, cve_id, " + facts.RollupCols + " FROM fact_cve_pkg WHERE " + cond + " GROUP BY distro, cve_id)"
+	return cveRollup(p, cond)
 }
 
 // The columns every fix row carries, whatever the unit, besides its fix.
@@ -113,29 +142,28 @@ func fixSource(p params, n narrow, b *argBuilder) string {
 	if p.Recent || !byFix {
 		where = append(where, inRange("cve_published", p, b)...)
 	}
-	switch {
-	case p.Unit == "package":
+	if p.Unit == "package" {
 		where = append(where, "fix_time IS NOT NULL")
 		if byFix {
 			where = append(where, inRange("fix_time", p, b)...)
 		}
-		return "(SELECT " + fixRowCols + ", ecosystem, package, advisory_id, fix_time, days FROM fact_cve_pkg WHERE " + strings.Join(where, " AND ") + ")"
-	case !packages:
-		where = append(where, "first_fix_time IS NOT NULL")
-		if byFix {
-			where = append(where, inRange("first_fix_time", p, b)...)
-		}
-		return "(SELECT " + fixRowCols + ", first_fix_advisory AS advisory_id, first_fix_time AS fix_time, first_fix_days AS days FROM fact_cve WHERE " + strings.Join(where, " AND ") + ")"
+		return "(SELECT " + fixRowCols + ", ecosystem, package, advisory_id, fix_time, days FROM " + pkgFacts(p) + " WHERE " + strings.Join(where, " AND ") + ")"
 	}
-	// The first fix is found among all the matching packages before the fix
-	// date is tested, or a later fix inside the range would pass for the first.
+	// The CVEs first, stored or rolled up from the packages that match; then
+	// the test of the first fix's date. The first fix has to be found among all
+	// the matching packages before its date is tested, or a later fix inside
+	// the range would pass for the first.
+	cond := strings.Join(where, " AND ")
+	cves := cveFacts(p, cond)
+	if packages {
+		cves = cveRollup(p, cond)
+	}
 	first := []string{"first_fix_time IS NOT NULL"}
 	if byFix {
 		first = append(first, inRange("first_fix_time", p, b)...)
 	}
 	return "(SELECT " + fixRowCols + ", first_fix_advisory AS advisory_id, first_fix_time AS fix_time, first_fix_days AS days" +
-		" FROM (SELECT distro, cve_id, " + facts.RollupCols + " FROM fact_cve_pkg WHERE " + strings.Join(where, " AND ") + " GROUP BY distro, cve_id) r" +
-		" WHERE " + strings.Join(first, " AND ") + ")"
+		" FROM " + cves + " r WHERE " + strings.Join(first, " AND ") + ")"
 }
 
 // timeCol is the column of a fix row that places it in a month.
@@ -589,6 +617,7 @@ type CVEPackage struct {
 	Status     string     `json:"status"` // fixed | open
 	AdvisoryID string     `json:"advisory_id"`
 	FixTime    *time.Time `json:"fix_time"`
+	Derived    bool       `json:"fix_time_derived,omitempty"` // the fix date was derived by vulnviz, not published by the feed
 	Days       *float64   `json:"days"`
 	State      string     `json:"state,omitempty"`      // open: the tracker's status, see facts.OpenStates
 	StateNote  string     `json:"state_note,omitempty"` // and its own wording
@@ -610,7 +639,7 @@ func (s *Server) cveDetail(ctx context.Context, id string) (*CVEDetail, error) {
 		d.CWEs = []string{}
 	}
 	rows, err := s.db.QueryContext(ctx, `
-		SELECT distro, ecosystem, package, status, advisory_id, fix_time, days, state, COALESCE(state_note, ''), scanner_visible
+		SELECT distro, ecosystem, package, status, advisory_id, fix_time, days, state, COALESCE(state_note, ''), scanner_visible, fix_time_derived
 		FROM fact_cve_pkg WHERE cve_id = $1 ORDER BY distro, ecosystem, package`, id)
 	if err != nil {
 		return nil, err
@@ -620,7 +649,7 @@ func (s *Server) cveDetail(ctx context.Context, id string) (*CVEDetail, error) {
 	for rows.Next() {
 		var p CVEPackage
 		var days sql.NullFloat64
-		if err := rows.Scan(&p.Distro, &p.Ecosystem, &p.Package, &p.Status, &p.AdvisoryID, &p.FixTime, &days, &p.State, &p.StateNote, &p.Reported); err != nil {
+		if err := rows.Scan(&p.Distro, &p.Ecosystem, &p.Package, &p.Status, &p.AdvisoryID, &p.FixTime, &days, &p.State, &p.StateNote, &p.Reported, &p.Derived); err != nil {
 			return nil, err
 		}
 		p.Days = nf(days)

@@ -14,6 +14,7 @@ export interface Filters {
   basis: 'fix_month' | 'cve_month'  // time to fix: a fix belongs to the month it shipped, or the month its CVE was published
   ecosystem: string        // '' = every release; '<distro>|<ecosystem>' otherwise
   scope: 'recent' | 'all'  // time to fix: recent = only CVEs published inside the range
+  derived: boolean         // include the fix times vulnviz derives where a feed publishes none
 }
 
 export const presets = [
@@ -35,6 +36,7 @@ function read(): Filters {
     basis: q.get('basis') === 'cve_month' ? 'cve_month' : 'fix_month',
     ecosystem: q.get('ecosystem') ?? '',
     scope: q.get('scope') === 'all' ? 'all' : 'recent',
+    derived: q.get('derived') !== '0',
   }
 }
 
@@ -51,7 +53,7 @@ export function useFilters(): [Filters, (patch: Partial<Filters>) => void] {
       const next = { ...prev, ...patch }
       // Keep parameters this hook does not own (the record browser's state).
       const q = new URLSearchParams(location.search)
-      for (const k of ['from', 'to', 'distros', 'severity', 'unit', 'basis', 'ecosystem', 'scope']) q.delete(k)
+      for (const k of ['from', 'to', 'distros', 'severity', 'unit', 'basis', 'ecosystem', 'scope', 'derived']) q.delete(k)
       q.set('from', next.from); q.set('to', next.to)
       if (next.distros.length) q.set('distros', next.distros.join(','))
       if (next.severity !== 'all') q.set('severity', next.severity)
@@ -59,6 +61,7 @@ export function useFilters(): [Filters, (patch: Partial<Filters>) => void] {
       if (next.basis !== 'fix_month') q.set('basis', next.basis)
       if (next.ecosystem) q.set('ecosystem', next.ecosystem)
       if (next.scope !== 'recent') q.set('scope', next.scope)
+      if (!next.derived) q.set('derived', '0')
       history.replaceState(null, '', `?${q}`)
       return next
     })
@@ -77,6 +80,7 @@ export function apiParams(f: Filters, enabledDistros: string[]): Record<string, 
     unit: f.unit, basis: f.basis,
     ecosystem: eco || undefined,
     scope: f.scope,
+    derived: f.derived ? undefined : 'false',
   }
 }
 

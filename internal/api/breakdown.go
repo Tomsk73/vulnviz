@@ -171,14 +171,14 @@ func breakdownQuery(p params, by string) (string, []any) {
 		materialized = "NOT MATERIALIZED"
 		units = `SELECT ` + key + ` AS key, cve_published, scanner_visible AS seen, (status = 'open' AND scanner_visible) AS open_seen,
 		                days AS age, fix_time, days
-		         FROM fact_cve_pkg WHERE ` + cond
+		         FROM ` + pkgFacts(p) + ` WHERE ` + cond
 	} else {
 		materialized = "MATERIALIZED"
 		units = `SELECT ` + key + ` AS key, min(cve_published) AS cve_published, bool_or(scanner_visible) AS seen,
 		                bool_or(status = 'open' AND scanner_visible) AS open_seen,
 		                max(days) FILTER (WHERE status = 'open' AND scanner_visible) AS age,
 		                min(fix_time) AS fix_time, min(days) FILTER (WHERE fix_time IS NOT NULL) AS days
-		         FROM fact_cve_pkg WHERE ` + cond + ` GROUP BY ` + key + `, cve_id`
+		         FROM ` + pkgFacts(p) + ` WHERE ` + cond + ` GROUP BY ` + key + `, cve_id`
 	}
 	q := fmt.Sprintf(`
 		WITH u AS %[1]s (%[2]s),
@@ -216,7 +216,7 @@ const maxBreakdowns = 64
 // for, and however many of those requests arrive while it is being computed.
 func (s *Server) breakdownRows(ctx context.Context, p params, by string) ([]BreakdownRow, error) {
 	stamp := s.dataStamp(ctx)
-	id := fmt.Sprintf("%s|%s|%s|%d|%d|%v|%s|%s|%v", p.Distros[0], by, p.Unit, p.From.Unix(), p.To.Unix(), p.Severities, p.Ecosystem, p.Basis, p.Recent)
+	id := fmt.Sprintf("%s|%s|%s|%d|%d|%v|%s|%s|%v|%v", p.Distros[0], by, p.Unit, p.From.Unix(), p.To.Unix(), p.Severities, p.Ecosystem, p.Basis, p.Recent, p.Derived)
 	s.breakdowns.Lock()
 	if s.breakdowns.items == nil || len(s.breakdowns.items) > maxBreakdowns {
 		s.breakdowns.items = map[string]*breakdownEntry{}

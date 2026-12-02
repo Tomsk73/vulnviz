@@ -16,6 +16,7 @@ import { DistroBacklogSection } from '../sections/DistroBacklogSection'
 import { BreakdownSection } from '../sections/BreakdownSection'
 import { BrowseSection } from '../sections/BrowseSection'
 import { FeedNote, StatusLine } from '../sections/NotesSection'
+import { DerivedNote, DerivedToggle } from '../sections/Derived'
 
 /** Moves between the overview and each distribution's page. */
 function DistroNav({ distros, current }: { distros: DistroInfo[]; current: string }) {
@@ -55,6 +56,8 @@ export function DistroPage({ id, f, update, distros }: { id: string; f: Filters;
       </>
     )
   }
+  // Whether this feed's fix times are ones vulnviz derives itself.
+  const derives = !!d.rules.fix_time_source
   return (
     <>
       <DistroNav distros={distros} current={id} />
@@ -66,7 +69,9 @@ export function DistroPage({ id, f, update, distros }: { id: string; f: Filters;
         </p>
       </header>
       <FilterBar f={pf} update={update} distros={distros} only={d} />
-      <DistroSummary f={pf} d={d} onDrill={drill} />
+      {derives && <DerivedToggle f={pf} update={update} />}
+      <DistroSummary f={pf} d={d} onDrill={drill} derived={derives && pf.derived} />
+      {derives && pf.derived && <DerivedNote derived={[d]} />}
       <SeveritySection f={pf} d={d} update={update} />
       <DistroMttrSection f={pf} d={d} />
       <DistributionSection f={pf} distros={distros} selected={selected} onDrill={drill} solo />

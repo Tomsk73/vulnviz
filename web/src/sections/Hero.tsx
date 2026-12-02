@@ -53,7 +53,7 @@ export function Hero({ f, update, distros, selected }: { f: Filters; update: (p:
         {rows.map(({ id, name, r }) => (
           <div key={id} style={{ display: 'contents' }}>
             <div className="name" style={{ ['--c' as string]: distroColor(id) }}>
-              <i /><DistroLink id={id} title={`Open ${name}'s page`}>{name}<span aria-hidden> ›</span></DistroLink>{isDerived(id) && <DerivedMark />}
+              <i /><DistroLink id={id} title={`Open ${name}'s page`}>{name}{isDerived(id) && <DerivedMark />}<span aria-hidden> ›</span></DistroLink>
               <small>{r ? timedText(r) : ''}</small>
             </div>
             <div className="bar" style={{ ['--c' as string]: distroColor(id) }}>

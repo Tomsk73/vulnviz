@@ -334,8 +334,9 @@ metadata.ftp-master.debian.org.
 also refreshed after every load of those feeds). It needs `git` on the path
 and reaches gitlab.alpinelinux.org and github.com. The first Alpine run clones
 about 700 MB of aports history into the scratch directory (`-temp-dir`, or
-`VULNVIZ_TEMP`) and takes about five minutes; later runs fetch new commits
-but still walk the history, about a minute.
+`VULNVIZ_TEMP`) and takes about eight minutes; later runs fetch new commits
+but still walk the history, about three minutes. Echo's takes two minutes the
+first time and seconds after that.
 
 With Compose: `docker compose -f deploy/compose.yaml up --build`, then
 `docker compose -f deploy/compose.yaml run --rm ingest all`; the UI is on

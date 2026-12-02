@@ -20,6 +20,9 @@ type params struct {
 	Ecosystem  string    // exact or prefix (trailing *)
 	Trusted    bool      // restrict counts to trusted fix times
 	Recent     bool      // only CVEs published inside [From, To)
+	// Derived includes fix times vulnviz derived itself (fix_times) rather
+	// than read from the feed. When false they count as untimed.
+	Derived bool
 }
 
 func parseMonth(s string, end bool) (time.Time, error) {
@@ -92,6 +95,7 @@ func parseParams(r *http.Request) (params, error) {
 		p.Trusted = true
 	}
 	p.Recent = q.Get("scope") != "all"
+	p.Derived = q.Get("derived") != "false" && q.Get("derived") != "0"
 	return p, nil
 }
 

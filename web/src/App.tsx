@@ -29,7 +29,7 @@ export default function App() {
       {distros.length > 0 && (
         <>
           <FilterBar f={f} update={update} distros={distros} />
-          <Hero f={f} distros={distros} selected={selected} />
+          <Hero f={f} update={update} distros={distros} selected={selected} />
           <FixesSection f={f} distros={distros} selected={selected} />
           <MttrSection f={f} distros={distros} selected={selected} />
           <DistributionSection f={f} distros={distros} selected={selected} />

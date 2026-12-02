@@ -9,6 +9,7 @@ export interface Filters {
   basis: 'fix_month' | 'cve_month'
   ecosystem: string        // '' = every release; '<distro>|<ecosystem>' otherwise
   scope: 'recent' | 'all'  // recent = only CVEs published inside the range
+  derived: boolean         // include fix times vulnviz derives where a feed has none
 }
 
 export const presets = [
@@ -30,6 +31,7 @@ function read(): Filters {
     basis: (q.get('basis') as Filters['basis']) ?? 'fix_month',
     ecosystem: q.get('ecosystem') ?? '',
     scope: (q.get('scope') as Filters['scope']) ?? 'recent',
+    derived: q.get('derived') !== '0',
   }
 }
 
@@ -52,6 +54,7 @@ export function useFilters(): [Filters, (patch: Partial<Filters>) => void] {
       if (next.basis !== 'fix_month') q.set('basis', next.basis)
       if (next.ecosystem) q.set('ecosystem', next.ecosystem)
       if (next.scope !== 'recent') q.set('scope', next.scope)
+      if (!next.derived) q.set('derived', '0')
       history.replaceState(null, '', `?${q}`)
       return next
     })
@@ -70,6 +73,7 @@ export function apiParams(f: Filters, enabledDistros: string[]): Record<string, 
     unit: f.unit, basis: f.basis,
     ecosystem: eco || undefined,
     scope: f.scope,
+    derived: f.derived ? undefined : 'false',
   }
 }
 

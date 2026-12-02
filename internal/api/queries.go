@@ -22,6 +22,11 @@ func (b *argBuilder) add(v any) string {
 // factSource returns a subquery exposing one row per fix for the requested
 // unit and ecosystem filter, with the columns the analytics queries need.
 func factSource(p params, b *argBuilder) string {
+	// Without derived times, those fixes are treated as untimed.
+	trusted := "fix_time_trusted"
+	if !p.Derived {
+		trusted = "(fix_time_trusted AND NOT fix_time_derived) AS fix_time_trusted"
+	}
 	where := []string{"1=1"}
 	if len(p.Distros) > 0 {
 		where = append(where, "distro = ANY("+b.add(pq.Array(p.Distros))+")")
@@ -34,16 +39,24 @@ func factSource(p params, b *argBuilder) string {
 		if p.Unit == "package" {
 			table = "fact_fixes_pkg"
 		}
-		return fmt.Sprintf("(SELECT distro, cve_id, fix_time, fix_time_trusted, cve_published, severity, ttr_days FROM %s WHERE %s)", table, strings.Join(where, " AND "))
+		return fmt.Sprintf("(SELECT distro, cve_id, fix_time, %s, cve_published, severity, ttr_days FROM %s WHERE %s)", trusted, table, strings.Join(where, " AND "))
 	}
 	clause, arg := ecosystemClause("ecosystem", p.Ecosystem)
 	where = append(where, fmt.Sprintf(clause, b.add(arg)))
 	if p.Unit == "package" {
-		return fmt.Sprintf("(SELECT distro, cve_id, fix_time, fix_time_trusted, cve_published, severity, ttr_days FROM fact_fixes_pkg WHERE %s)", strings.Join(where, " AND "))
+		return fmt.Sprintf("(SELECT distro, cve_id, fix_time, %s, cve_published, severity, ttr_days FROM fact_fixes_pkg WHERE %s)", trusted, strings.Join(where, " AND "))
 	}
-	return fmt.Sprintf(`(SELECT DISTINCT ON (distro, cve_id) distro, cve_id, fix_time, fix_time_trusted, cve_published, severity, ttr_days
-	                    FROM fact_fixes_pkg WHERE %s ORDER BY distro, cve_id, fix_time_trusted DESC, fix_time)`, strings.Join(where, " AND "))
+	order := "fix_time_trusted"
+	if !p.Derived {
+		order = "(fix_time_trusted AND NOT fix_time_derived)"
+	}
+	return fmt.Sprintf(`(SELECT DISTINCT ON (distro, cve_id) distro, cve_id, fix_time, %s, cve_published, severity, ttr_days
+	                    FROM fact_fixes_pkg WHERE %s ORDER BY distro, cve_id, %s DESC, fix_time)`, trusted, strings.Join(where, " AND "), order)
 }
+
+// useRollup reports whether agg_monthly can answer the query: it covers
+// every release, all CVE ages and includes derived fix times.
+func useRollup(p params) bool { return p.Ecosystem == "" && !p.Recent && p.Derived }
 
 func timeCol(p params) string {
 	if p.Basis == "cve_month" {
@@ -63,7 +76,7 @@ type MonthlyFix struct {
 func (s *Server) fixesMonthly(ctx context.Context, p params) ([]MonthlyFix, error) {
 	b := &argBuilder{}
 	var q string
-	if p.Ecosystem == "" && !p.Recent {
+	if useRollup(p) {
 		where := []string{"unit = " + b.add(p.Unit), "basis = " + b.add(p.Basis), "month >= " + b.add(p.From), "month < " + b.add(p.To)}
 		if len(p.Distros) > 0 {
 			where = append(where, "distro = ANY("+b.add(pq.Array(p.Distros))+")")
@@ -133,7 +146,7 @@ func (s *Server) mttrMonthly(ctx context.Context, p params) ([]MTTRPoint, error)
 		sevs = []string{"all"}
 	}
 	var q string
-	if p.Ecosystem == "" && !p.Recent {
+	if useRollup(p) {
 		where := []string{"unit = " + b.add(p.Unit), "basis = " + b.add(p.Basis), "trusted", "month >= " + b.add(p.From), "month < " + b.add(p.To), "severity = ANY(" + b.add(pq.Array(sevs)) + ")"}
 		if len(p.Distros) > 0 {
 			where = append(where, "distro = ANY("+b.add(pq.Array(p.Distros))+")")

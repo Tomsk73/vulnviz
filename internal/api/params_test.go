@@ -31,4 +31,11 @@ func TestParseParams(t *testing.T) {
 	if p.Trusted || p.Recent {
 		t.Fatalf("cve_month/all should not force trusted or recent: %+v", p)
 	}
+	if !p.Derived || !useRollup(p) {
+		t.Fatalf("derived fix times should be included by default and allow the rollup: %+v", p)
+	}
+	p, _ = parseParams(httptest.NewRequest("GET", "/x?scope=all&derived=false", nil))
+	if p.Derived || useRollup(p) {
+		t.Fatalf("derived=false must exclude derived times and bypass the rollup: %+v", p)
+	}
 }

@@ -114,7 +114,7 @@ func (s *Server) analytics(fn func(ctx context.Context, p params) (any, error)) 
 			"rows": v,
 			"params": map[string]any{
 				"distros": p.Distros, "from": p.From.Format("2006-01"), "to": p.To.AddDate(0, -1, 0).Format("2006-01"),
-				"severity": p.Severities, "unit": p.Unit, "basis": p.Basis, "ecosystem": p.Ecosystem, "trusted": p.Trusted, "scope": map[bool]string{true: "recent", false: "all"}[p.Recent],
+				"severity": p.Severities, "unit": p.Unit, "basis": p.Basis, "ecosystem": p.Ecosystem, "trusted": p.Trusted, "derived": p.Derived, "scope": map[bool]string{true: "recent", false: "all"}[p.Recent],
 			},
 		}, nil
 	})

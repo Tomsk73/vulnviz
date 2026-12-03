@@ -93,11 +93,14 @@ type Triage struct {
 // dashboard marks them as derived and can leave them out.
 type FixTimeSource struct {
 	// Type is "aports_git" (date each fixed version first landed on the
-	// matching Alpine aports release branch) or "first_seen" (time vulnviz
-	// first saw a fixed version for a CVE in the feed; what was already there
-	// at the first observation is recorded as a baseline and stays undated).
+	// matching Alpine aports release branch), "dhi_catalog" (date a fix was
+	// committed to Docker Hardened Images' catalog of package definitions:
+	// a patch named after the CVE, or the fixed version itself) or
+	// "first_seen" (time vulnviz first saw a fixed version for a CVE in the
+	// feed; what was already there at the first observation is recorded as a
+	// baseline and stays undated).
 	Type string `yaml:"type"`
-	// URL is the git remote for aports_git.
+	// URL is the git remote for aports_git and dhi_catalog.
 	URL string `yaml:"url"`
 	// History optionally backfills first_seen times from a git repository
 	// of periodic feed snapshots, so fixes made before vulnviz started
@@ -188,9 +191,9 @@ func Load(path string) (*Config, error) {
 		}
 		if f := d.FixTimes; f != nil {
 			switch f.Type {
-			case "aports_git":
+			case "aports_git", "dhi_catalog":
 				if f.URL == "" {
-					return nil, fmt.Errorf("distro %s: aports_git fix_times needs url", d.ID)
+					return nil, fmt.Errorf("distro %s: %s fix_times needs url", d.ID, f.Type)
 				}
 			case "first_seen":
 				if h := f.History; h != nil && (h.URL == "" || h.Path == "" || h.Since == "" || h.Ecosystem == "") {

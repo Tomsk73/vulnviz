@@ -4,7 +4,6 @@ import { Filters, forDistro } from '../filters'
 import { useBrowse, useDrill } from '../browse'
 import { distroColor } from '../palette'
 import { dateTime, int } from '../format'
-import { DistroLink, RouteLink } from '../route'
 import { FilterBar } from '../sections/FilterBar'
 import { DistroSummary } from '../sections/DistroSummary'
 import { SeveritySection } from '../sections/SeveritySection'
@@ -17,20 +16,6 @@ import { BreakdownSection } from '../sections/BreakdownSection'
 import { BrowseSection } from '../sections/BrowseSection'
 import { FeedNote, StatusLine } from '../sections/NotesSection'
 import { DerivedNote, DerivedToggle } from '../sections/Derived'
-
-/** Moves between the overview and each distribution's page. */
-function DistroNav({ distros, current }: { distros: DistroInfo[]; current: string }) {
-  return (
-    <nav className="distro-nav" aria-label="Distributions">
-      <RouteLink to={{ page: 'overview' }} className="back">‹ All distributions</RouteLink>
-      {distros.map(d => (
-        <DistroLink key={d.id} id={d.id} className="chip" aria-current={d.id === current ? 'page' : undefined} style={{ ['--c' as string]: distroColor(d.id) }}>
-          <i />{d.name}
-        </DistroLink>
-      ))}
-    </nav>
-  )
-}
 
 /**
  * One distribution on its own: the same figures as the overview, then the
@@ -49,18 +34,12 @@ export function DistroPage({ id, f, update, distros }: { id: string; f: Filters;
   }, [d])
 
   if (!d) {
-    return (
-      <>
-        <DistroNav distros={distros} current="" />
-        <p className="empty-note">No distribution called “{id}” has data here.</p>
-      </>
-    )
+    return <p className="empty-note">No distribution called “{id}” has data here.</p>
   }
   // Whether this feed's fix times are ones vulnviz derives itself.
   const derives = !!d.rules.fix_time_source
   return (
     <>
-      <DistroNav distros={distros} current={id} />
       <header className="distro-head" style={{ ['--c' as string]: distroColor(id) }}>
         <h2><i />{d.name}</h2>
         <p>

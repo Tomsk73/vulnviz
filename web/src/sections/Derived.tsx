@@ -6,6 +6,12 @@ import { Filters } from '../filters'
 const derivedHow: Record<string, string> = {
   aports_git: 'the time the fixed package version was first committed to that release\'s branch of Alpine\'s aports git repository. Packages are built and published a few hours later.',
   first_seen: 'the time the fixed version first appeared in Aqua Security\'s vuln-list snapshots of the feed (taken several times a day since November 2025), or else when vulnviz first saw it in the feed. This can be up to about 8 hours after the actual release.',
+  dhi_catalog: 'the time the fix was committed to Docker\'s public catalog of package build definitions: the commit that added a patch for the CVE, or the one at which the package first had the fixed version. Packages are built and published after that; the feed has recorded recent fixes about three days later. The catalog starts in March 2026.',
+}
+
+/** "A", "A and B", "A, B and C". */
+function listOf(names: string[]): string {
+  return names.length < 3 ? names.join(' and ') : `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}`
 }
 
 /** The distributions in view whose fix times vulnviz derives itself. */
@@ -36,7 +42,7 @@ export function DerivedMark() {
 export function DerivedNote({ derived }: { derived: DistroInfo[] }) {
   return (
     <div className="rank-foot derived-note">
-      <p><b>* Fix times not published by the distribution.</b> {derived.map(d => d.name).join(' and ')} {derived.length > 1 ? 'publish' : 'publishes'} which
+      <p><b>* Fix times not published by the distribution.</b> {listOf(derived.map(d => d.name))} {derived.length > 1 ? 'publish' : 'publishes'} which
         package version fixed each CVE, but not when it was fixed. vulnviz derives the date from public records instead:</p>
       <ul>
         {derived.map(d => <li key={d.id}><b>{d.name}</b>: {derivedHow[d.rules.fix_time_source!] ?? 'derived from an external source.'}</li>)}

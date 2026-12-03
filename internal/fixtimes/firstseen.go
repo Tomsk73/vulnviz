@@ -13,7 +13,7 @@ import (
 )
 
 // Sync runs the distro's configured fix-time source, if any. tempDir holds
-// working state that should survive between runs (the aports clone).
+// working state that should survive between runs (the git clones).
 func Sync(ctx context.Context, conn *sql.DB, d config.Distro, tempDir string) error {
 	if d.FixTimes == nil {
 		return nil
@@ -37,6 +37,8 @@ func Sync(ctx context.Context, conn *sql.DB, d config.Distro, tempDir string) er
 		}
 	case "aports_git":
 		n, err = SyncAports(ctx, conn, d, tempDir)
+	case "dhi_catalog":
+		n, err = SyncDHICatalog(ctx, conn, d, tempDir)
 	default:
 		err = fmt.Errorf("unknown fix_times type %q", d.FixTimes.Type)
 	}

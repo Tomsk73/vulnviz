@@ -74,8 +74,15 @@ distros:
       Docker began publishing this OSV feed on 9 November 2026. Published time
       is when a record entered the feed, a median of about 90 days after the
       CVE's publication for records that list a fix, and fixes carry no
-      timestamp of their own. Docker Hardened Images therefore shows what is
-      fixed and what is still open, but has no time-to-fix figures. CVEs still
+      timestamp of their own. The fix time is instead derived from Docker's
+      public catalog of package build definitions: the commit that added a
+      patch named after the CVE to the package or, failing that, named the CVE
+      in its subject, or the commit at which the package first had the fixed
+      version, whichever is earliest. The catalog has package definitions from
+      March 2026, so earlier fixes have no date, and neither do fixed versions
+      it never built or only shows in a bulk rename. Commit time is when the
+      fix landed in the definitions; the package is published after that, and
+      the feed has recorded recent fixes about three days later. CVEs still
       under investigation are listed as affected, so they count as open.
     bulk:
       type: osv_zip
@@ -83,6 +90,9 @@ distros:
     rules:
       fix_time_basis: published
       trusted_kinds: [__none__]
+    fix_times:
+      type: dhi_catalog
+      url: https://github.com/docker-hardened-images/catalog.git
 
   - id: redhat
     name: Red Hat

@@ -5,6 +5,7 @@ import { dateTime } from './format'
 import { RouteLink, useRoute } from './route'
 import { OverviewPage } from './pages/OverviewPage'
 import { DistroPage } from './pages/DistroPage'
+import { DistroNav } from './sections/DistroNav'
 
 export default function App() {
   const [f, update] = useFilters()
@@ -19,6 +20,7 @@ export default function App() {
         <h1><RouteLink to={{ page: 'overview' }}>vulnviz</RouteLink><span>Linux distribution remediation telemetry</span></h1>
         <div className="asof">{asOf ? <>Data as of <b>{dateTime(asOf)}</b></> : error ? <span className="error">API unavailable: {error}</span> : 'Loading…'}</div>
       </header>
+      {distros.length > 0 && <DistroNav distros={distros} route={route} />}
       {distros.length > 0 && (route.page === 'distro'
         ? <DistroPage key={route.id} id={route.id} f={f} update={update} distros={distros} />
         : <OverviewPage f={f} update={update} distros={distros} />)}

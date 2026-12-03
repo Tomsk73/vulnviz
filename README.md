@@ -38,8 +38,10 @@ The overview (`/`) compares the distributions:
 | CVE lookup | One CVE: every package each distribution lists as affected, whether it is fixed, and how long that took | `cves`, `fact_cve_pkg` |
 | How each feed is read | The rule applied to each feed and the counts it produced | `distros`, `ingest_runs` |
 
-Selecting a distribution's name anywhere opens its own page
-(`/distro/<id>`), which carries the date range and the other filters with it:
+A row of links at the top of every page leads to each distribution's own
+page (`/distro/<id>`) and back to the overview; selecting a distribution's
+name anywhere else opens its page too. The date range and the other filters
+carry over:
 
 | View | Question it answers |
 |---|---|
@@ -92,7 +94,7 @@ now" holds everything open whatever its date.
 | CVE records | [cve.org downloads](https://www.cve.org/Downloads) → `CVEProject/cvelistV5` GitHub release `*_all_CVEs_at_midnight.zip.zip` | CVE Record Format 5.x | ~660 MB, ~425k records |
 | Chainguard | OSV.dev bundle `Chainguard/all.zip` (bulk), [advisories.cgr.dev v3 index](https://advisories.cgr.dev/chainguard/v3/osv/all.json) plus per-ID documents (incremental) | OSV | 1.2 GB, ~1.37M advisories |
 | Echo | OSV.dev bundle `Echo/all.zip` (bulk), [advisory.echohq.com index](https://advisory.echohq.com/osv/all.json) (incremental); fix times from the `echo/` history of [aquasecurity/vuln-list](https://github.com/aquasecurity/vuln-list) | OSV, git | 7 MB, ~13k; vuln-list shallow clone ~170 MB |
-| Docker Hardened Images | OSV.dev bundle `Docker Hardened Images/all.zip` (mirrors `dhi/osv` in [docker-hardened-images/advisories](https://github.com/docker-hardened-images/advisories)) | OSV | 12 MB, ~4.5k |
+| Docker Hardened Images | OSV.dev bundle `Docker Hardened Images/all.zip` (mirrors `dhi/osv` in [docker-hardened-images/advisories](https://github.com/docker-hardened-images/advisories)); fix times from the history of the [DHI catalog](https://github.com/docker-hardened-images/catalog) of package build definitions | OSV, git | 12 MB, ~4.5k; catalog clone ~125 MB |
 | Red Hat | OSV.dev bundle `Red Hat/all.zip` (mirrors security.access.redhat.com/data/osv) | OSV | 28 MB, ~24k errata |
 | Ubuntu | OSV.dev bundle `Ubuntu/all.zip` (mirrors canonical/ubuntu-security-notices OSV) | OSV | 815 MB, ~74k |
 | Debian | OSV.dev bundle `Debian/all.zip` (DSA/DLA/DTSA plus tracker records) | OSV | 82 MB, ~74k |
@@ -119,7 +121,7 @@ inspecting the data (November 2026):
 | Ubuntu | advisory `published` | USN, LSN | UBUNTU-CVE tracker records carry the CVE's own date. |
 | Debian | advisory `published`; for a fix with no advisory, the date its fixed version was uploaded | DSA, DLA, DTSA, and DEBIAN-CVE tracker records whose fixed version can be dated | DEBIAN-CVE tracker records carry the CVE's own date, and most Debian fixes have no advisory. See below. |
 | Echo | derived: the first commit in [aquasecurity/vuln-list](https://github.com/aquasecurity/vuln-list) (`echo/`, snapshots several times a day since 2025-11-23) listing that CVE's fixed version (`fix_times`, source `vuln_list`); otherwise the first time vulnviz saw it in the feed (source `first_seen`) | OS-package fixes that appeared after 2025-11-23; language-package fixes that appear after tracking began | For over 90% of records `published` is within a day of the CVE's publication and `modified` is one timestamp for the whole feed, so the feed dates nothing. Fixes already present in the oldest snapshot have no date. Resolution is the snapshot or polling interval. |
-| Docker Hardened Images | advisory `published` | none | The feed began on 9 November 2026 and `published` is when a record entered it, a median of about 90 days after the CVE's publication for records that list a fix. Fixes carry no timestamp of their own. |
+| Docker Hardened Images | derived: committer time of the earliest commit in the [DHI catalog](https://github.com/docker-hardened-images/catalog) that added a patch named after the CVE to the package (`fix_times`, source `catalog_patch`), failing that named the CVE in its subject (`catalog_commit`), or first gave the package the fixed version (`catalog_version`) | fixes traceable in the catalog, from March 2026 | The feed began on 9 November 2026 and `published` is when a record entered it, a median of about 90 days after the CVE's publication for records that list a fix. Fixes carry no timestamp of their own. Commit time precedes the published package, and the feed's record of the fix by about three days. |
 | Alpine | derived: committer time of the first aports commit on the release branch whose APKBUILD has the fixed `pkgver-rpkgrel` (`fix_times`, source `aports_git`) | fixed versions traceable in aports | secdb and its OSV records have no dates. Versions inherited from `master` when a branch was cut keep their `master` time. Commit time precedes the published package by the build delay. |
 
 A fix without a real date is still a fix: it counts as fixed in every count
@@ -128,25 +130,43 @@ to fix. The per-distribution notes on the dashboard repeat this.
 
 ### Derived fix times
 
-Alpine and Echo publish which package version fixed a CVE but not when, so
-vulnviz derives the date from public records outside the feed and keeps it in
-the `fix_times` table. A derived time takes precedence over the advisory's own
+Alpine, Echo and Docker Hardened Images publish which package version fixed a
+CVE but not when, so vulnviz derives the date from public records outside the
+feed and keeps it in the `fix_times` table. A derived time takes precedence over the advisory's own
 date (which for these feeds is not a fix date) and is timed like any other,
 but it is marked: `fix_time_derived` on the facts, an asterisk and a footnote
 on the dashboard. The switch under the ranking, "Include derived fix times" or
 "Published fix times only", applies to every figure on the page; with
 published times only, a fix whose date was derived is still a fix but an
-undated one, so Alpine and Echo keep their counts of fixed and open and lose
+undated one, so these three keep their counts of fixed and open and lose
 their time-to-fix figures.
 
 `fix_times` is kept apart from the advisories so a bulk reload does not lose
 it. Every load of a distribution refreshes its derived times, and
 `ingest fixtimes [distros]` does so on its own. The ingest needs `git` for
-this: the aports clone (about 700 MB) and the vuln-list clone (about 170 MB,
-shallow and without file contents) live in the scratch directory and are only
-updated on later runs. An Echo fix that vuln-list does not cover, such as one
+this: the aports clone (about 700 MB), the vuln-list clone (about 170 MB,
+shallow and without file contents) and the DHI catalog clone (about 125 MB,
+without file contents other than the package definitions) live in the scratch
+directory and are only updated on later runs. An Echo fix that vuln-list does not cover, such as one
 in a language package, is dated when vulnviz first sees it; whatever was
 already in the feed at the first sighting is a baseline and stays undated.
+
+Docker builds the packages in its hardened images from definitions it keeps
+in a public repository, one file per package, release and version stream,
+with the patches a package carries beside them, named after the CVE they fix
+(`package/deb/main/coreutils/patch/dhi-cve-2026-56391-uniq-check-chars.patch`).
+A fix in the feed is dated by the earliest of two things in that repository's
+history: the commit that dealt with the CVE in the package (it added a patch
+named after it or, when no patch is, named it in its subject), and the commit
+at which the package's definition first had the fixed version the feed lists.
+A commit only counts for the version streams it changed, Alpine and Debian
+builds of one package are dated apart, and a version is looked for under the
+name it had before Docker renamed its Debian versions in late 2026. Some
+fixes stay undated: the fixed version is the first the catalog has of the
+package, the catalog never had it, or it only appears in a commit that
+changes many packages at once, which is a rename, a rebuild or the public
+catalog being brought up to date after months. On 3 December 2026 this dated
+4,115 of the feed's 5,146 fixes.
 
 ### What counts as affected, fixed and open
 
@@ -271,8 +291,8 @@ Other conventions:
 - **Fixes without a date** cannot be timed and are left out of time to fix.
   Where a feed dates only some of its fixes (Ubuntu's, where only USN and LSN
   notices are dated; Red Hat's for backfilled errata), the figure rests on
-  the dated ones. A feed with no dated fix at all (Docker Hardened Images;
-  Alpine and Echo when derived fix times are left out) has no time-to-fix
+  the dated ones. A feed with no dated fix at all (Alpine, Echo and Docker
+  Hardened Images when derived fix times are left out) has no time-to-fix
   figure, only counts of what is fixed and what is open.
 - **Open CVEs take no part in time to fix.** The median describes the fixes
   that shipped, so it says how fast a distribution fixes what it fixes, not
@@ -296,7 +316,7 @@ internal/cve       CVE 5.x parsing            internal/osv      OSV parsing + di
 internal/cvss      CVSS scoring/buckets       internal/ingest   fetch, zip streaming, COPY loaders, fix-date lookup
 internal/aggregate fact table rebuild          internal/api      handlers, queries, breakdowns, response cache
 internal/debian    dpkg version ordering; snapshot archive, changelog and security tracker parsing
-internal/fixtimes  fix times derived outside a feed: aports history, vuln-list snapshots, first sighting
+internal/fixtimes  fix times derived outside a feed: aports history, vuln-list snapshots, first sighting, DHI catalog history
 internal/db        connection + embedded SQL migrations
 configs/sources.yaml   feeds and per-distro rules (copied into deploy/k8s/base for kustomize)
 web/               Vite + React + TypeScript dashboard: overview and per-distribution pages (hand-rolled SVG charts)
@@ -330,13 +350,14 @@ seen. Loading Debian needs to reach deb.debian.org,
 security-tracker.debian.org, salsa.debian.org, snapshot.debian.org and
 metadata.ftp-master.debian.org.
 
-`ingest fixtimes alpine echo` refreshes the derived fix times alone (they are
-also refreshed after every load of those feeds). It needs `git` on the path
-and reaches gitlab.alpinelinux.org and github.com. The first Alpine run clones
+`ingest fixtimes alpine echo dhi` refreshes the derived fix times alone (they
+are also refreshed after every load of those feeds). It needs `git` on the
+path and reaches gitlab.alpinelinux.org and github.com. The first Alpine run clones
 about 700 MB of aports history into the scratch directory (`-temp-dir`, or
 `VULNVIZ_TEMP`) and takes about eight minutes; later runs fetch new commits
 but still walk the history, about three minutes. Echo's takes two minutes the
-first time and seconds after that.
+first time and seconds after that; Docker Hardened Images' takes under a
+minute the first time and about ten seconds after that.
 
 With Compose: `docker compose -f deploy/compose.yaml up --build`, then
 `docker compose -f deploy/compose.yaml run --rm ingest all`; the UI is on
@@ -367,7 +388,7 @@ after upgrading from before `0007` rather than waiting for 03:30:
 Migration `0008` fills what it adds from the facts already loaded (about ten
 seconds on a full dataset, when the API starts), so it needs no ingest run.
 Migration `0009` adds the `fix_times` table and the derived mark, both empty
-until fix times are loaded: run `ingest fixtimes alpine echo` once after
+until fix times are loaded: run `ingest fixtimes alpine echo dhi` once after
 deploying (Alpine's advisories must be loaded first; it is enabled by default
 now), or let the daily reload do it. The ingest image's runtime is
 `cgr.dev/chainguard/git:latest` because the job runs `git`; `RUNTIME_IMAGE`
@@ -508,17 +529,21 @@ Responses are cached in memory until the next successful ingest run.
   its figures has no counterpart elsewhere. They are quick, which lowers its
   time to fix per package (3.6 days with them, 3.9 without, on 2 December
   2026); counted by CVE the median was the same either way.
-- Docker Hardened Images has no time-to-fix figures because its feed
-  carries no fix dates. Recording when a fix first appears in the feed (the
-  `first_seen` fix-time source used for Echo, or the history of its
-  advisories repository) would date fixes from then on.
+- Docker Hardened Images' derived fix time is the commit to its catalog of
+  package definitions, before the package is built and published: for the
+  few fixes made since the feed settled, the feed recorded them about three
+  days after the commit. The catalog has package definitions from March
+  2026, so nothing earlier is dated, and about a fifth of the feed's fixes
+  cannot be traced in it. The feed's own history does not help with the
+  past: most of its fixed versions were filled in together in late November
+  2026.
 - Alpine's derived fix time is the commit, a few hours before the package is
   published, and many of its fixes predate the CVE's publication (upstream
   releases that shipped before disclosure). Echo's can be up to about eight
   hours late, the interval between snapshots, and start on 24 November 2025;
-  an old CVE fixed in a package Echo has only just added looks slow. Neither
-  feed's own data dates a fix, so with "Published fix times only" they have
-  no time-to-fix figures.
+  an old CVE fixed in a package Echo has only just added looks slow. None of
+  the three feeds' own data dates a fix, so with "Published fix times only"
+  they have no time-to-fix figures.
 - Debian upload dates say when a fixed version entered the archive, not when
   it reached users of a suite: a stable update sits in proposed-updates until
   the next point release unless it went out through the security archive.

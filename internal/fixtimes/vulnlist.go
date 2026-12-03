@@ -103,6 +103,39 @@ func walkVulnList(log io.Reader, prefix string, readBlob func(oid string) ([]byt
 	return first, sc.Err()
 }
 
+// fetchBlobs fetches, in one request, whichever of the blobs are not yet in
+// the local repository. A blob-less clone would otherwise fetch each one as it
+// is read; GIT_NO_LAZY_FETCH stops the check itself from doing that.
+func (g gitRepo) fetchBlobs(ctx context.Context, oids []string, what string) error {
+	if len(oids) == 0 {
+		return nil
+	}
+	check := g.cmd(ctx, "cat-file", "--batch-check=%(objectname)")
+	check.Env = append(g.env, "GIT_NO_LAZY_FETCH=1")
+	check.Stdin = strings.NewReader(strings.Join(oids, "\n") + "\n")
+	out, err := check.Output()
+	if err != nil {
+		return fmt.Errorf("git cat-file --batch-check: %w", err)
+	}
+	var missing []string
+	for _, l := range strings.Split(string(out), "\n") {
+		if f := strings.Fields(l); len(f) == 2 && f[1] == "missing" {
+			missing = append(missing, f[0])
+		}
+	}
+	if len(missing) == 0 {
+		return nil
+	}
+	slog.Info("fix_times: fetching "+what+" files", "blobs", len(missing))
+	fetch := g.cmd(ctx, "-c", "fetch.negotiationAlgorithm=noop", "fetch", "-q", "--no-tags",
+		"--no-write-fetch-head", "--filter=blob:none", "--stdin", "origin")
+	fetch.Stdin = strings.NewReader(strings.Join(missing, "\n") + "\n")
+	if err := fetch.Run(); err != nil {
+		return fmt.Errorf("git fetch %s blobs: %w", what, err)
+	}
+	return nil
+}
+
 // blobReader serves blobs through one long-running `git cat-file --batch`.
 type blobReader struct {
 	cmd *exec.Cmd
@@ -199,27 +232,8 @@ func BackfillVulnList(ctx context.Context, conn *sql.DB, d config.Distro, tempDi
 			oids = append(oids, f[3])
 		}
 	}
-	check := g.cmd(ctx, "cat-file", "--batch-check=%(objectname)")
-	check.Env = append(g.env, "GIT_NO_LAZY_FETCH=1")
-	check.Stdin = strings.NewReader(strings.Join(oids, "\n") + "\n")
-	out, err := check.Output()
-	if err != nil {
-		return 0, fmt.Errorf("git cat-file --batch-check: %w", err)
-	}
-	var missing []string
-	for _, l := range strings.Split(string(out), "\n") {
-		if f := strings.Fields(l); len(f) == 2 && f[1] == "missing" {
-			missing = append(missing, f[0])
-		}
-	}
-	if len(missing) > 0 {
-		slog.Info("fix_times: fetching vuln-list files", "blobs", len(missing))
-		fetch := g.cmd(ctx, "-c", "fetch.negotiationAlgorithm=noop", "fetch", "-q", "--no-tags",
-			"--no-write-fetch-head", "--filter=blob:none", "--stdin", "origin")
-		fetch.Stdin = strings.NewReader(strings.Join(missing, "\n") + "\n")
-		if err := fetch.Run(); err != nil {
-			return 0, fmt.Errorf("git fetch vuln-list blobs: %w", err)
-		}
+	if err := g.fetchBlobs(ctx, oids, "vuln-list"); err != nil {
+		return 0, err
 	}
 
 	br, err := g.blobReader(ctx)

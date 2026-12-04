@@ -296,7 +296,7 @@ export function BrowseSection({ f, distros, selected, b, set, reset, solo }: {
                 Nothing matches these filters.
                 {timed && ' Only fixes with a real fix date are timed, so a feed without one has none to list here (see “How each feed is read”); its fixes are under “Fixed”.'}
                 {(fixed || b.status === 'all') && (b.min !== '' || b.max !== '') && ' Only fixes with a real fix date have a duration, so feeds without one never match a days filter (see “How each feed is read”).'}
-                {open && ' Feeds that list shipped fixes only, such as Red Hat’s, have no open list.'}
+                {open && ' Feeds that list shipped fixes only, such as Alpine’s, have no open list.'}
                 {open && !b.unreported && ' CVEs a tracker has not analysed or not established to apply are left out unless included above.'}
               </td></tr>
             )}

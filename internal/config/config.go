@@ -72,10 +72,18 @@ type FixDates struct {
 }
 
 // Triage describes a distribution's own tracker, read for what its OSV feed
-// leaves out: the status of CVEs it has not fixed.
+// leaves out: the status of CVEs it has not fixed and, for a feed that lists
+// only what has been fixed, the unfixed packages themselves.
 type Triage struct {
-	// Type is "debian_tracker".
+	// Type is "debian_tracker" (the status of the open CVEs Debian's feed
+	// lists, and the CVEs not yet analysed) or "redhat_vex" (the packages Red
+	// Hat's CSAF VEX documents list as affected and unfixed in a product, with
+	// what Red Hat intends for each; its OSV feed is errata only).
 	Type string `yaml:"type"`
+	// URL is, for redhat_vex, the directory of VEX documents: its
+	// archive_latest.txt names the weekly archive of all of them, changes.csv
+	// and deletions.csv what has changed since.
+	URL string `yaml:"url"`
 	// JSONURL is the tracker's JSON export: for every package, CVE and
 	// release, whether it is open and whether an advisory is planned.
 	JSONURL string `yaml:"json_url"`
@@ -206,8 +214,19 @@ func Load(path string) (*Config, error) {
 		if r := d.ReleasedOnly; r != nil && (r.Type != "debian_release" || r.URL == "") {
 			return nil, fmt.Errorf("distro %s: released_only needs type debian_release and a url", d.ID)
 		}
-		if t := d.Triage; t != nil && (t.Type != "debian_tracker" || t.JSONURL == "" || t.ListURL == "" || !strings.Contains(t.ReleaseURL, "{suite}")) {
-			return nil, fmt.Errorf("distro %s: triage needs type debian_tracker, json_url, list_url and release_url with {suite}", d.ID)
+		if t := d.Triage; t != nil {
+			switch t.Type {
+			case "debian_tracker":
+				if t.JSONURL == "" || t.ListURL == "" || !strings.Contains(t.ReleaseURL, "{suite}") {
+					return nil, fmt.Errorf("distro %s: debian_tracker triage needs json_url, list_url and release_url with {suite}", d.ID)
+				}
+			case "redhat_vex":
+				if t.URL == "" {
+					return nil, fmt.Errorf("distro %s: redhat_vex triage needs url", d.ID)
+				}
+			default:
+				return nil, fmt.Errorf("distro %s: unknown triage type %q", d.ID, t.Type)
+			}
 		}
 		for _, s := range []*Source{d.Bulk, d.Incremental} {
 			if s == nil {

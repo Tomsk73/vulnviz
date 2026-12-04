@@ -101,15 +101,25 @@ distros:
       RHSA/RHBA/RHEA errata. Errata up to 2023 were backfilled into the OSV
       feed in September 2024 with that generation date as "published", so a
       record whose published year differs from the year in its ID is kept as a
-      fix without a date. The feed lists shipped errata only, so nothing is
-      ever listed as open: Red Hat has time-to-fix figures like the others,
-      but no count of what is still unfixed.
+      fix without a date. The feed lists shipped errata only, so what is
+      still unfixed comes from Red Hat's CSAF VEX documents: every package
+      one lists as affected and not fixed in a product, with what Red Hat
+      intends for it (affected, fix deferred, will not fix, out of support
+      scope) or that it is still under investigation. Each is shown with the
+      CVE's bug in Red Hat's Bugzilla. Bugzilla itself is not read: the status
+      of those bugs does not follow the fix (nearly all stay NEW) and they
+      name no product. Unfixed packages are listed per product (Red Hat
+      Enterprise Linux 9), fixes per repository of it (appstream, baseos), so
+      a release filter shows one or the other.
     bulk:
       type: osv_zip
       url: https://osv-vulnerabilities.storage.googleapis.com/Red%20Hat/all.zip
     rules:
       fix_time_basis: published
       max_id_year_gap: 0
+    triage:
+      type: redhat_vex
+      url: https://security.access.redhat.com/data/csaf/v2/vex/
 
   - id: ubuntu
     name: Ubuntu

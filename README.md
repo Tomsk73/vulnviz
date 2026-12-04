@@ -96,6 +96,7 @@ now" holds everything open whatever its date.
 | Echo | OSV.dev bundle `Echo/all.zip` (bulk), [advisory.echohq.com index](https://advisory.echohq.com/osv/all.json) (incremental); fix times from the `echo/` history of [aquasecurity/vuln-list](https://github.com/aquasecurity/vuln-list) | OSV, git | 7 MB, ~13k; vuln-list shallow clone ~170 MB |
 | Docker Hardened Images | OSV.dev bundle `Docker Hardened Images/all.zip` (mirrors `dhi/osv` in [docker-hardened-images/advisories](https://github.com/docker-hardened-images/advisories)); fix times from the history of the [DHI catalog](https://github.com/docker-hardened-images/catalog) of package build definitions | OSV, git | 12 MB, ~4.5k; catalog clone ~125 MB |
 | Red Hat | OSV.dev bundle `Red Hat/all.zip` (mirrors security.access.redhat.com/data/osv) | OSV | 28 MB, ~24k errata |
+| Red Hat VEX | [security.access.redhat.com/data/csaf/v2/vex](https://security.access.redhat.com/data/csaf/v2/vex/): the weekly archive of every CSAF VEX document named by `archive_latest.txt`, then each document `changes.csv` lists as changed since, less the ones in `deletions.csv`. Read for what is affected and unfixed | CSAF 2.0 VEX, tar.zst | 450 MB (24 GB unpacked), ~80k documents; about 4,500 more fetched one by one when the archive is five days old |
 | Ubuntu | OSV.dev bundle `Ubuntu/all.zip` (mirrors canonical/ubuntu-security-notices OSV) | OSV | 815 MB, ~74k |
 | Debian | OSV.dev bundle `Debian/all.zip` (DSA/DLA/DTSA plus tracker records) | OSV | 82 MB, ~74k |
 | Debian tracker | [security-tracker.debian.org JSON export](https://security-tracker.debian.org/tracker/data/json) for the status of every open CVE per release, and the tracker's raw `data/CVE/list` on salsa.debian.org for the CVEs not yet analysed | JSON, text | 95 MB and 68 MB uncompressed, ~15k statuses and ~1k unanalysed CVEs |
@@ -195,10 +196,21 @@ catalog being brought up to date after months. On 3 December 2026 this dated
   and tracker entries marked `undetermined`, which both Grype and Trivy skip.
   Those appear under "Open right now" with their own status but are not
   counted as still open anywhere else.
-- **Feeds that cannot show anything open**: Red Hat's OSV feed lists shipped
-  errata only. It has time-to-fix figures like the others, but no counts of
-  what is unfixed. Loading Red Hat's CSAF VEX data, which does state what is
-  unfixed, would close that gap.
+- **Red Hat's open packages** come from somewhere else than its fixes. Its
+  OSV feed lists shipped errata only, so what is unfixed is read from its
+  CSAF VEX documents, one per CVE: every product and package a document
+  lists as `known_affected`, with the remediation entry that says what Red
+  Hat intends, or as `under_investigation`. `ingest triage redhat` (run
+  after every Red Hat load) stores them, and the rebuild makes an open fact
+  of each. All of them are reported by a scanner. Each carries the CVE's bug
+  in Red Hat's Bugzilla (`RHBZ#2294604`) where an advisory ID would be.
+  Bugzilla itself is not a source: it has one bug per CVE, whose status does
+  not follow the fix (of the 39,104 opened since January 2025, 39,058 were
+  still NEW on 4 December 2026, among them CVEs fixed years ago) and which
+  names no product or package.
+- **Feeds that cannot show anything open**: Alpine's secdb lists fixed
+  versions only. It has time-to-fix figures, but no counts of what is
+  unfixed.
 
 ### Debian fixes without an advisory
 
@@ -262,6 +274,12 @@ kept with the fact (`state`):
   latest event: `detected` (a scanner found it, not yet assessed), `confirmed`
   (assessed as affected, no fix yet), `pending-upstream` (the upstream project
   has no fix to take) or `no-fix-planned`.
+- **Red Hat.** Each unfixed package carries what its VEX document says Red
+  Hat intends: `confirmed` ("Affected": a fix is expected), `postponed` ("Fix
+  deferred"), `no-fix-planned` ("Will not fix"), `end-of-life` ("Out of
+  support scope") or `under-investigation`. On 4 December 2026 that was 2.3
+  million packages across 37,222 CVEs and 339 products, two thirds of them
+  "Fix deferred".
 
 All of these are reported by scanners except `unanalysed` and `undetermined`.
 The other feeds list what is open without saying why. Ubuntu's in particular
@@ -316,6 +334,7 @@ internal/cve       CVE 5.x parsing            internal/osv      OSV parsing + di
 internal/cvss      CVSS scoring/buckets       internal/ingest   fetch, zip streaming, COPY loaders, fix-date lookup
 internal/aggregate fact table rebuild          internal/api      handlers, queries, breakdowns, response cache
 internal/debian    dpkg version ordering; snapshot archive, changelog and security tracker parsing
+internal/redhat    CSAF VEX documents: what Red Hat lists as affected and unfixed
 internal/fixtimes  fix times derived outside a feed: aports history, vuln-list snapshots, first sighting, DHI catalog history
 internal/db        connection + embedded SQL migrations
 configs/sources.yaml   feeds and per-distro rules (copied into deploy/k8s/base for kustomize)
@@ -342,13 +361,17 @@ minutes on a laptop; the CVE list alone takes 15 seconds.
 
 `ingest sync chainguard echo` performs an incremental refresh through the
 index feeds; `ingest aggregate` rebuilds derived tables without fetching.
-`ingest triage debian` reloads only Debian's tracker statuses, and
+`ingest triage debian redhat` reloads only the trackers (Debian's statuses,
+Red Hat's unfixed packages), and
 `ingest fix-dates debian` runs only the Debian upload-date lookup (both also
 run after every Debian load). The first run asks the snapshot archive about
 some 15,000 package versions; later runs only look up versions they have not
 seen. Loading Debian needs to reach deb.debian.org,
 security-tracker.debian.org, salsa.debian.org, snapshot.debian.org and
-metadata.ftp-master.debian.org.
+metadata.ftp-master.debian.org. Red Hat's tracker step downloads the 450 MB
+VEX archive to the scratch directory and reads its 24 GB of documents as a
+stream, then fetches the documents changed since; it took three minutes and
+under 1 GB of memory on a laptop, and reaches security.access.redhat.com.
 
 `ingest fixtimes alpine echo dhi` refreshes the derived fix times alone (they
 are also refreshed after every load of those feeds). It needs `git` on the
@@ -397,6 +420,9 @@ Chainguard's false-positive determinations are read by the parser, so a
 database loaded while they were left out gains them at the next full load of
 that feed (the daily reload, or `ingest advisories chainguard`); an
 incremental sync only re-reads advisories that have changed.
+Migration `0010` lets a tracker list unfixed packages itself, which is how
+Red Hat's are stored; they appear after `ingest triage redhat` or the next
+daily reload, and add about 2.3 million open package facts.
 
 All pods run as non-root with a read-only root filesystem and dropped
 capabilities; the namespace enforces the `restricted` Pod Security Standard.
@@ -508,9 +534,16 @@ Responses are cached in memory until the next successful ingest run.
   CVEs unfixed is not marked down for it there, and a slow fix that has not
   shipped yet is not in the figure at all. Read it together with "Fixed and
   still open" and "Open right now".
-- Red Hat has no open counts: its OSV feed lists shipped errata only. Its
-  CSAF VEX files state what is affected and unfixed and could be loaded for
-  that.
+- Red Hat's unfixed packages are listed per product ("Red Hat Enterprise
+  Linux 9", shown as `Red Hat:enterprise_linux:9`), its fixes per repository
+  and support stream of that product (`Red Hat:enterprise_linux:9::appstream`,
+  `Red Hat:rhel_eus:9.4::baseos`), so a release filter shows the open side or
+  the fixed side, not both. Count by CVE across all releases to compare them.
+  Red Hat Enterprise Linux 6 and 7, in extended support, are part of the
+  open count, mostly as "Out of support scope".
+- Red Hat's open list is as fresh as its VEX documents: the weekly archive
+  plus everything changed since. A CVE fixed by an erratum that the VEX
+  document does not reflect yet stays open until it does.
 - Counting per affected package weights CVEs by how many packages they touch.
   A kernel CVE is one row per kernel flavour per release in Ubuntu's feed and
   one per binary package per product stream in Red Hat's, so kernel CVEs

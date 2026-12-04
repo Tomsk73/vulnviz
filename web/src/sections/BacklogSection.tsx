@@ -20,7 +20,7 @@ export function BacklogSection({ f, distros, selected, onDrill }: { f: Filters; 
   const params = { distros: p.distros, severity: p.severity, ecosystem: p.ecosystem, unit: p.unit }
   const { data, loading, error } = useGet<{ rows: OpenRow[] }>('/api/v1/backlog', params)
   const rows = data?.rows ?? []
-  // A feed that only lists shipped errata (Red Hat's OSV) has no open state to show.
+  // A feed that only lists what has been fixed (Alpine's) has no open state to show.
   const present = selected.filter(id => rows.some(r => r.distro === id))
   const absent = selected.filter(id => !present.includes(id)).map(id => distros.find(d => d.id === id)?.name ?? id)
   const names = present.map(id => distros.find(d => d.id === id)?.name ?? id)

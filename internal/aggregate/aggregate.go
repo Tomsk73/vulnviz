@@ -124,6 +124,25 @@ var steps = []struct {
 		  AND NOT EXISTS (SELECT 1 FROM fact_cve_pkg f
 		                  WHERE f.distro = a.distro AND f.cve_id = ac.cve_id AND f.ecosystem = p.ecosystem AND f.package = p.package)
 		ORDER BY a.distro, ac.cve_id, p.ecosystem, p.package, a.published, a.id;
+		-- Packages the distro's tracker lists as affected and unfixed, where its
+		-- advisories list nothing that is open (Red Hat's are errata only). The
+		-- tracker's own reference stands where an advisory would, and its
+		-- rating of the CVE is used when the CVE record and the advisories give
+		-- none.
+		INSERT INTO fact_cve_pkg (` + factCols + `)
+		SELECT t.distro, t.cve_id, t.ecosystem, t.package, 'open', NOT ` + facts.HiddenSQL(`t.state`) + `, COALESCE(t.ref, ''), 'TRIAGE', c.published,
+		       NULL, ` + daysSince(`now()`) + `,
+		       CASE WHEN c.severity IS NOT NULL AND c.severity <> 'unknown' THEN c.severity
+		            ELSE COALESCE(ds.severity, t.severity, 'unknown') END,
+		       CASE WHEN c.severity IS NOT NULL AND c.severity <> 'unknown' THEN 'cve'
+		            WHEN COALESCE(ds.severity, t.severity) IS NOT NULL THEN 'distro' ELSE 'unknown' END,
+		       COALESCE(c.cvss_score, ds.cvss_score), t.state, t.note, false
+		FROM triage t
+		JOIN cves c ON c.id = t.cve_id AND c.state = 'PUBLISHED' AND c.published IS NOT NULL
+		LEFT JOIN distro_cve_severity ds ON ds.distro = t.distro AND ds.cve_id = t.cve_id
+		WHERE t.lists AND t.package <> ''
+		  AND NOT EXISTS (SELECT 1 FROM fact_cve_pkg f
+		                  WHERE f.distro = t.distro AND f.cve_id = t.cve_id AND f.ecosystem = t.ecosystem AND f.package = t.package);
 		-- CVEs the distro's tracker has not analysed: no advisory names them and
 		-- they belong to no package or release yet. They are listed as open, but
 		-- a scanner has nothing to match them to. One that an advisory has

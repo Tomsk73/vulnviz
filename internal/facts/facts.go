@@ -30,8 +30,11 @@ import "strings"
 // Debian's tracker supplies unanalysed, undetermined, no-dsa, postponed,
 // ignored, end-of-life and unimportant (the triage table); Chainguard's feed
 // supplies detected, confirmed, pending-upstream and no-fix-planned with each
-// package (advisory_packages.state).
-var OpenStates = []string{"", "unanalysed", "undetermined", "detected", "confirmed", "pending-upstream", "no-dsa", "postponed",
+// package (advisory_packages.state); Red Hat's VEX documents supply
+// under-investigation, confirmed ("Affected"), postponed ("Fix deferred"),
+// no-fix-planned ("Will not fix") and end-of-life ("Out of support scope"),
+// again through the triage table.
+var OpenStates = []string{"", "unanalysed", "undetermined", "under-investigation", "detected", "confirmed", "pending-upstream", "no-dsa", "postponed",
 	"no-fix-planned", "ignored", "end-of-life", "unimportant"}
 
 // HiddenStates are the statuses a vulnerability scanner does not report. A

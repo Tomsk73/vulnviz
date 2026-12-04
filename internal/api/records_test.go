@@ -65,14 +65,14 @@ func TestParseRecordParams(t *testing.T) {
 
 func TestRecordState(t *testing.T) {
 	// The API spells "no status" as none; every other state by its own name.
-	for name, want := range map[string]int{"none": 1, "unanalysed": 2, "undetermined": 3, "detected": 4, "confirmed": 5, "pending-upstream": 6, "no-dsa": 7, "postponed": 8,
-		"no-fix-planned": 9, "ignored": 10, "end-of-life": 11, "unimportant": 12, "": 0, "open": 0} {
+	for name, want := range map[string]int{"none": 1, "unanalysed": 2, "undetermined": 3, "under-investigation": 4, "detected": 5, "confirmed": 6, "pending-upstream": 7, "no-dsa": 8,
+		"postponed": 9, "no-fix-planned": 10, "ignored": 11, "end-of-life": 12, "unimportant": 13, "": 0, "open": 0} {
 		if got := facts.StateRank(name); got != want {
 			t.Errorf("StateRank(%q) = %d, want %d", name, got, want)
 		}
 	}
 	rp, err := parseRecordParams(httptest.NewRequest("GET", "/x?status=open&state=postponed", nil))
-	if err != nil || rp.State != 8 {
+	if err != nil || rp.State != 9 {
 		t.Fatalf("state filter: %+v %v", rp, err)
 	}
 }

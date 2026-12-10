@@ -120,6 +120,9 @@ button, select, input { font: inherit; color: inherit; }
 .derived-toggle { margin: 18px 0 0; }
 .hero .derived-toggle { margin: -12px 0 20px; }
 .derived-mark { color: var(--ink-2); font-weight: 600; margin-left: 1px; }
+/* The dagger is drawn small and raised in this typeface, so it is set larger than the text and not as a superscript, to tell it from the asterisk. */
+.matched-mark { color: var(--ink-2); font-weight: 600; font-size: 1.35em; line-height: 0; margin-left: 1px; }
+.derived-note .matched-mark { margin: 0 1px 0 0; }
 .derived-note { max-width: 80ch; line-height: 1.5; }
 .derived-note p { margin: 0 0 6px; }
 .derived-note ul { margin: 0 0 6px; padding-left: 18px; }

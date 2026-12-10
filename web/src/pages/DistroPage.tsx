@@ -15,7 +15,7 @@ import { DistroBacklogSection } from '../sections/DistroBacklogSection'
 import { BreakdownSection } from '../sections/BreakdownSection'
 import { BrowseSection } from '../sections/BrowseSection'
 import { FeedNote, StatusLine } from '../sections/NotesSection'
-import { DerivedNote, DerivedToggle } from '../sections/Derived'
+import { DerivedNote, DerivedToggle, MatchedNote, isMatched } from '../sections/Derived'
 
 /**
  * One distribution on its own: the same figures as the overview, then the
@@ -51,6 +51,7 @@ export function DistroPage({ id, f, update, distros }: { id: string; f: Filters;
       {derives && <DerivedToggle f={pf} update={update} />}
       <DistroSummary f={pf} d={d} onDrill={drill} derived={derives && pf.derived} />
       {derives && pf.derived && <DerivedNote derived={[d]} />}
+      {isMatched(d) && <MatchedNote matched={[d]} />}
       <SeveritySection f={pf} d={d} update={update} />
       <DistroMttrSection f={pf} d={d} />
       <DistributionSection f={pf} distros={distros} selected={selected} onDrill={drill} solo />

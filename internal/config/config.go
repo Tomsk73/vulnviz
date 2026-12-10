@@ -76,13 +76,19 @@ type FixDates struct {
 // only what has been fixed, the unfixed packages themselves.
 type Triage struct {
 	// Type is "debian_tracker" (the status of the open CVEs Debian's feed
-	// lists, and the CVEs not yet analysed) or "redhat_vex" (the packages Red
+	// lists, and the CVEs not yet analysed), "redhat_vex" (the packages Red
 	// Hat's CSAF VEX documents list as affected and unfixed in a product, with
-	// what Red Hat intends for each; its OSV feed is errata only).
+	// what Red Hat intends for each; its OSV feed is errata only) or
+	// "alpine_tracker" (the packages Alpine's security tracker matches as
+	// potentially vulnerable in the main repository of each supported
+	// release; secdb lists fixes only). The last is a version match that
+	// nobody at Alpine has reviewed, and the dashboard says so.
 	Type string `yaml:"type"`
 	// URL is, for redhat_vex, the directory of VEX documents: its
 	// archive_latest.txt names the weekly archive of all of them, changes.csv
-	// and deletions.csv what has changed since.
+	// and deletions.csv what has changed since. For alpine_tracker it is the
+	// tracker's address, under which branch/<release>-main is a release's
+	// list.
 	URL string `yaml:"url"`
 	// JSONURL is the tracker's JSON export: for every package, CVE and
 	// release, whether it is open and whether an advisory is planned.
@@ -90,8 +96,10 @@ type Triage struct {
 	// ListURL is the tracker's raw CVE list, the only place that names the
 	// CVEs nobody has looked at yet.
 	ListURL string `yaml:"list_url"`
-	// ReleaseURL is a template with {suite} for the archive's Release files,
-	// which tie the codenames the tracker uses to release numbers.
+	// ReleaseURL is, for debian_tracker, a template with {suite} for the
+	// archive's Release files, which tie the codenames the tracker uses to
+	// release numbers. For alpine_tracker it is Alpine's releases.json, which
+	// says until when each release is supported.
 	ReleaseURL string `yaml:"release_url"`
 }
 
@@ -223,6 +231,10 @@ func Load(path string) (*Config, error) {
 			case "redhat_vex":
 				if t.URL == "" {
 					return nil, fmt.Errorf("distro %s: redhat_vex triage needs url", d.ID)
+				}
+			case "alpine_tracker":
+				if t.URL == "" || t.ReleaseURL == "" {
+					return nil, fmt.Errorf("distro %s: alpine_tracker triage needs url and release_url", d.ID)
 				}
 			default:
 				return nil, fmt.Errorf("distro %s: unknown triage type %q", d.ID, t.Type)

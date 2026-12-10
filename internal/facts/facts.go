@@ -33,7 +33,8 @@ import "strings"
 // package (advisory_packages.state); Red Hat's VEX documents supply
 // under-investigation, confirmed ("Affected"), postponed ("Fix deferred"),
 // no-fix-planned ("Will not fix") and end-of-life ("Out of support scope"),
-// again through the triage table.
+// again through the triage table. Alpine says nothing itself: what its
+// security tracker matches as potentially vulnerable is stored as detected.
 var OpenStates = []string{"", "unanalysed", "undetermined", "under-investigation", "detected", "confirmed", "pending-upstream", "no-dsa", "postponed",
 	"no-fix-planned", "ignored", "end-of-life", "unimportant"}
 

@@ -8,6 +8,7 @@ import { Section } from './Section'
 import { HBars } from '../charts/HBars'
 import { Legend } from '../charts/Legend'
 import { DataTable } from '../charts/DataTable'
+import { MatchedNote, matchedDistros, matchedSign } from './Derived'
 
 const ageColors = ['var(--sev-low)', 'var(--sev-medium)', 'var(--sev-high)', 'var(--sev-critical)']
 
@@ -20,10 +21,13 @@ export function BacklogSection({ f, distros, selected, onDrill }: { f: Filters; 
   const params = { distros: p.distros, severity: p.severity, ecosystem: p.ecosystem, unit: p.unit }
   const { data, loading, error } = useGet<{ rows: OpenRow[] }>('/api/v1/backlog', params)
   const rows = data?.rows ?? []
-  // A feed that only lists what has been fixed (Alpine's) has no open state to show.
+  // A feed that only lists what has been fixed has no open state to show.
   const present = selected.filter(id => rows.some(r => r.distro === id))
   const absent = selected.filter(id => !present.includes(id)).map(id => distros.find(d => d.id === id)?.name ?? id)
-  const names = present.map(id => distros.find(d => d.id === id)?.name ?? id)
+  // An open list that a tracker matched by version, and the distribution does not state, is marked as such.
+  const matched = matchedDistros(distros, present)
+  const isMatched = (id: string) => matched.some(d => d.id === id)
+  const names = present.map(id => (distros.find(d => d.id === id)?.name ?? id) + (isMatched(id) ? matchedSign : ''))
   const ages = useMemo(() => {
     const seen: OpenRow[] = []
     for (const r of data?.rows ?? []) seen[r.order] = r
@@ -39,8 +43,9 @@ export function BacklogSection({ f, distros, selected, onDrill }: { f: Filters; 
     values: present.map(id => rows.filter(r => r.distro === id && r.severity === s).reduce((x, r) => x + r.n, 0)),
   })).filter(g => g.values.some(v => v > 0))
   // Only some distributions say why a CVE is still open. Each of those gets
-  // a chart of its own statuses, in its own colour.
-  const byStatus = present.filter(id => rows.some(r => r.distro === id && r.state !== '')).map(id => {
+  // a chart of its own statuses, in its own colour. A matched list has one
+  // status, and it is the tracker's, not the distribution's.
+  const byStatus = present.filter(id => !isMatched(id) && rows.some(r => r.distro === id && r.state !== '')).map(id => {
     const mine = rows.filter(r => r.distro === id)
     const states = openStates.filter(k => mine.some(r => openStateKey(r.state) === k))
     const label = distros.find(d => d.id === id)?.name ?? id
@@ -96,6 +101,7 @@ export function BacklogSection({ f, distros, selected, onDrill }: { f: Filters; 
           </div>
         ))}
       </div>
+      {matched.length > 0 && <MatchedNote matched={matched} />}
     </Section>
   )
 }

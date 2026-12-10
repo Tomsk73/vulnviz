@@ -9,6 +9,7 @@ import { Section } from './Section'
 import { StackedColumns } from '../charts/StackedColumns'
 import { Legend } from '../charts/Legend'
 import { DataTable } from '../charts/DataTable'
+import { MatchedMark, MatchedNote, isMatched, matchedDistros } from './Derived'
 
 /**
  * What became of the CVEs published in each month: how many of the CVEs (or
@@ -72,7 +73,7 @@ export function OutcomeSection({ f, distros, selected, onDrill, solo }: { f: Fil
           const total = (c?.fixed ?? 0) + (c?.open ?? 0)
           return (
             <div key={id} className={`chart${loading ? ' loading' : ''}`}>
-              {!solo && <p className="chart-title"><DistroLink id={id} title={`Open ${d?.name ?? id}'s page`}>{d?.name ?? id}</DistroLink></p>}
+              {!solo && <p className="chart-title"><DistroLink id={id} title={`Open ${d?.name ?? id}'s page`}>{d?.name ?? id}</DistroLink>{isMatched(d) && <MatchedMark />}</p>}
               <p className="chart-sub">
                 {int(total)} {unitNoun(f, total)}{total > 0 && <>: {int(c.fixed)} fixed, {int(c.open)} still open. Select a month to list them.</>}
               </p>
@@ -84,6 +85,7 @@ export function OutcomeSection({ f, distros, selected, onDrill, solo }: { f: Fil
           )
         })}
       </div>
+      {!solo && matchedDistros(distros, selected).length > 0 && <MatchedNote matched={matchedDistros(distros, selected)} />}
     </Section>
   )
 }

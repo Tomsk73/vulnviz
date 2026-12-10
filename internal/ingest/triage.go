@@ -80,6 +80,8 @@ func loadTriage(ctx context.Context, conn *sql.DB, client *Client, d config.Dist
 		summary, err = debianTriage(ctx, client, d, emit)
 	case "redhat_vex":
 		summary, err = redhatTriage(ctx, client, d, emit)
+	case "alpine_tracker":
+		summary, err = alpineTriage(ctx, client, d, emit)
 	default:
 		err = fmt.Errorf("unknown triage type %q", d.Triage.Type)
 	}

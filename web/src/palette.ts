@@ -20,8 +20,9 @@ export function severityColor(s: string): string { return `var(--sev-${s})` }
 /**
  * What a distribution says about a CVE it has not fixed, least settled first
  * (the order of facts.OpenStates in the API). Debian's tracker, Chainguard's
- * feed and Red Hat's VEX documents each supply their own; the API sends ''
- * when the distribution says nothing, which the filter spells 'none'.
+ * feed and Red Hat's VEX documents each supply their own, and what Alpine's
+ * tracker matches is 'detected'; the API sends '' when the distribution says
+ * nothing, which the filter spells 'none'.
  */
 export const openStates = ['none', 'unanalysed', 'undetermined', 'under-investigation', 'detected', 'confirmed', 'pending-upstream', 'no-dsa', 'postponed',
   'no-fix-planned', 'ignored', 'end-of-life', 'unimportant'] as const

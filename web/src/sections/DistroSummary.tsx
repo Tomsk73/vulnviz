@@ -3,7 +3,7 @@ import { Filters, apiParams, fixNoun, fixWindow, releaseOf } from '../filters'
 import { Drill } from '../browse'
 import { severityLabel } from '../palette'
 import { days, int, monthLabel, share } from '../format'
-import { DerivedMark } from './Derived'
+import { DerivedMark, MatchedMark, isMatched } from './Derived'
 
 /** The headline figures of one distribution: time to fix, then what is still open. Each count opens its list. */
 export function DistroSummary({ f, d, onDrill, derived }: { f: Filters; d: DistroInfo; onDrill: Drill; derived?: boolean }) {
@@ -50,7 +50,7 @@ export function DistroSummary({ f, d, onDrill, derived }: { f: Filters; d: Distr
           </p>
         </div>
         <div className="tile" style={dim(affected.loading)}>
-          <p className="t-label">Still open</p>
+          <p className="t-label">Still open{isMatched(d) && <MatchedMark />}</p>
           <p className="t-value">{fixesOnly ? '–' : int(open)}</p>
           <p className="t-note">
             {fixesOnly ? 'This feed lists shipped fixes only, so nothing can be counted as open.'
@@ -58,7 +58,7 @@ export function DistroSummary({ f, d, onDrill, derived }: { f: Filters; d: Distr
           </p>
         </div>
         <div className="tile" style={dim(backlog.loading)}>
-          <p className="t-label">Open right now</p>
+          <p className="t-label">Open right now{isMatched(d) && <MatchedMark />}</p>
           <p className="t-value">{fixesOnly ? '–' : int(openNow)}</p>
           <p className="t-note">
             {fixesOnly ? 'No open list in this feed.'

@@ -8,6 +8,7 @@ import { Section } from './Section'
 import { HBars } from '../charts/HBars'
 import { Legend } from '../charts/Legend'
 import { DataTable } from '../charts/DataTable'
+import { isMatched } from './Derived'
 
 // The backlog is everything open today: whenever the CVE was published, and
 // including what a scanner does not report. Its lists are opened the same way.
@@ -29,7 +30,9 @@ export function DistroBacklogSection({ f, d, onDrill }: { f: Filters; d: DistroI
   })).filter(g => g.values.some(v => v > 0))
   const states = openStates.filter(k => rows.some(r => openStateKey(r.state) === k))
   // A feed that gives no status at all has nothing to chart: every row would be "no status given".
-  const saysWhy = rows.some(r => r.state !== '')
+  // Nor has a list a tracker matched by version: its one status is the tracker's, not the distribution's.
+  const matched = isMatched(d)
+  const saysWhy = !matched && rows.some(r => r.state !== '')
   const byState = { key: d.id, label: d.name, color: distroColor(d.id), values: states.map(k => rows.filter(r => openStateKey(r.state) === k).reduce((x, r) => x + r.n, 0)) }
   const unreported = states.filter(k => rows.some(r => openStateKey(r.state) === k && !r.reported)).map(k => openStateLabel[k].toLowerCase())
   const unreportedCount = rows.filter(r => !r.reported).reduce((s, r) => s + r.n, 0)
@@ -74,7 +77,9 @@ export function DistroBacklogSection({ f, d, onDrill }: { f: Filters; d: DistroI
                     <HBars title={`Open ${what} by status`} categories={states.map(k => openStateLabel[k])} groups={[byState]} mode="grouped" selectHint="Select a bar to list its CVEs"
                       onSelect={c => onDrill({ ...backlogList, state: states[c] })} />
                   </>
-                ) : <p className="empty-note">{d.name}'s feed lists what is unfixed without saying why.</p>}
+                ) : <p className="empty-note">{matched
+                  ? `${d.name} does not say: this list is its security tracker's match on package versions, which nobody has assessed. See the note under the headline figures.`
+                  : `${d.name}'s feed lists what is unfixed without saying why.`}</p>}
               </div>
             </div>
           </>

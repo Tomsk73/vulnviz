@@ -22,6 +22,16 @@ function fixTimeBasis(r: DistroInfo['rules']): string {
   return parts.join('; ')
 }
 
+/** Where a feed's open list or its statuses come from, when that is not the feed alone. */
+function openListBasis(r: DistroInfo['rules']): string | null {
+  switch (r.open_list_source) {
+    case 'debian_tracker': return 'the feed, with each status from Debian\'s security tracker'
+    case 'redhat_vex': return 'Red Hat\'s CSAF VEX documents; the feed lists errata only'
+    case 'alpine_tracker': return 'matched by version in Alpine\'s security tracker (main repository of supported releases), not stated by Alpine; the feed lists fixes only'
+  }
+  return null
+}
+
 /** One feed: the rule it is read by and what that produced. With link, its name leads to the distribution's page. */
 export function FeedNote({ d, link }: { d: DistroInfo; link?: boolean }) {
   return (
@@ -39,6 +49,7 @@ export function FeedNote({ d, link }: { d: DistroInfo; link?: boolean }) {
         <dt>CVEs fully fixed</dt><dd>{int(d.fixed_cves)}</dd>
         <dt>CVEs still open</dt><dd>{int(d.open_cves)}{d.unreported_cves > 0 && <span style={{ color: 'var(--ink-3)' }}> (and {int(d.unreported_cves)} a scanner does not report)</span>}</dd>
         <dt>Fix time basis</dt><dd>{fixTimeBasis(d.rules)}</dd>
+        {openListBasis(d.rules) && <><dt>Open list</dt><dd>{openListBasis(d.rules)}</dd></>}
         {d.rules.released_only && <><dt>Releases counted</dt><dd>released versions only; the testing release is left out</dd></>}
         <dt>Last refresh</dt><dd>{dateTime(d.last_ingest)}{d.last_ingest_ok === false && <span className="error"> (failed)</span>}</dd>
       </dl>

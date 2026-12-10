@@ -197,6 +197,16 @@ distros:
       inherited from master when the branch was cut keep their master time.
       Commit time precedes the published package by the build delay, usually
       hours. Fixed versions that cannot be traced in aports have no date.
+      secdb lists fixes only, so what is unfixed comes from Alpine's security
+      tracker, which matches the versions each CVE affects (from NVD and the
+      CVE record) against the versions a release ships and calls what secdb
+      does not list as fixed "potentially vulnerable". That is a version
+      match, not a statement by Alpine: nobody reviews it, so some matches
+      are wrong, and it misses packages whose Alpine name differs from the
+      product's (the kernel, chromium, python3, php), and new CVEs until NVD
+      has analysed them, about a month. Only the main repository of the
+      releases still supported is read; the tracker's matches for community
+      are mostly noise. A new release appears once the tracker follows it.
     bulk:
       type: osv_zip
       url: https://osv-vulnerabilities.storage.googleapis.com/Alpine/all.zip
@@ -206,3 +216,7 @@ distros:
     fix_times:
       type: aports_git
       url: https://gitlab.alpinelinux.org/alpine/aports.git
+    triage:
+      type: alpine_tracker
+      url: https://security.alpinelinux.org/
+      release_url: https://alpinelinux.org/releases.json

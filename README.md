@@ -102,6 +102,7 @@ now" holds everything open whatever its date.
 | Debian tracker | [security-tracker.debian.org JSON export](https://security-tracker.debian.org/tracker/data/json) for the status of every open CVE per release, and the tracker's raw `data/CVE/list` on salsa.debian.org for the CVEs not yet analysed | JSON, text | 95 MB and 68 MB uncompressed, ~15k statuses and ~1k unanalysed CVEs |
 | Debian upload dates | [snapshot.debian.org](https://snapshot.debian.org) API: every version of a source package ever uploaded and when each first appeared; the package's changelog from `metadata.ftp-master.debian.org/changelogs` for uploads before March 2005; `deb.debian.org/debian/dists/stable/Release` for the current stable version | JSON, Debian changelog | ~15k package versions on the first run, then only new ones |
 | Alpine | OSV.dev bundle `Alpine/all.zip`; fix times from the [aports](https://gitlab.alpinelinux.org/alpine/aports) git history (`master` and `3.x-stable`) | OSV, git | 9 MB, ~11k; aports clone ~700 MB |
+| Alpine tracker | [security.alpinelinux.org](https://security.alpinelinux.org/) `branch/<release>-main`, for each release that [releases.json](https://alpinelinux.org/releases.json) lists as still supported. Read for what the tracker matches as potentially vulnerable and unfixed | JSON | 3 to 13 MB per release, ~800 packages |
 
 The direct `all.json` feeds from Chainguard and Echo are indexes of
 `{id, modified}` pairs, not full records, so bulk loads use the OSV.dev zip
@@ -208,9 +209,24 @@ catalog being brought up to date after months. On 3 December 2026 this dated
   not follow the fix (of the 39,104 opened since January 2025, 39,058 were
   still NEW on 4 December 2026, among them CVEs fixed years ago) and which
   names no product or package.
-- **Feeds that cannot show anything open**: Alpine's secdb lists fixed
-  versions only. It has time-to-fix figures, but no counts of what is
-  unfixed.
+- **Alpine's open packages** are not a list Alpine publishes. Its secdb
+  lists fixed versions only, so what is unfixed is read from Alpine's
+  security tracker. The tracker compares the versions each CVE affects, from
+  NVD and the CVE record, with the versions each branch ships, takes away
+  what secdb lists as fixed, and calls the rest "potentially vulnerable".
+  `ingest triage alpine` (run after every Alpine load) reads its list for the
+  `main` repository of every release that Alpine's `releases.json` says is
+  still supported, and the rebuild makes an open fact of each, with the
+  status `detected`. Nobody at Alpine reviews the matches, so the dashboard
+  marks Alpine's open figures with a dagger and explains them, and draws no
+  chart of statuses for it. The `community` repository is left out: Alpine
+  supports it only until the next release, and what the tracker matches
+  there is mostly noise (of 1,684 CVEs for 3.24 on 4 December 2026, 446 were
+  Jenkins CVEs, most of them for plugins, and 85 were Adobe and Foxit Reader
+  CVEs matched to an unrelated package called `reader`). A new release is
+  read once the tracker follows it; until then the tracker answers with an
+  empty list, which is logged. An older release that lists nothing while a
+  newer one does is taken for a broken page, and the load is refused.
 
 ### Debian fixes without an advisory
 
@@ -255,7 +271,7 @@ release in the filter bar, or on Debian's page, to measure one on its own.
 
 ### Why a CVE is still open
 
-Two distributions say why an unfixed package is unfixed, and the status is
+Three distributions say why an unfixed package is unfixed, and the status is
 kept with the fact (`state`):
 
 - **Debian.** The OSV feed lists a CVE that Debian has decided not to issue an
@@ -280,6 +296,9 @@ kept with the fact (`state`):
   support scope") or `under-investigation`. On 4 December 2026 that was 2.3
   million packages across 37,222 CVEs and 339 products, two thirds of them
   "Fix deferred".
+
+Alpine says nothing itself. Every package its security tracker matches is
+stored as `detected`: found by a match, assessed by nobody.
 
 All of these are reported by scanners except `unanalysed` and `undetermined`.
 The other feeds list what is open without saying why. Ubuntu's in particular
@@ -335,6 +354,7 @@ internal/cvss      CVSS scoring/buckets       internal/ingest   fetch, zip strea
 internal/aggregate fact table rebuild          internal/api      handlers, queries, breakdowns, response cache
 internal/debian    dpkg version ordering; snapshot archive, changelog and security tracker parsing
 internal/redhat    CSAF VEX documents: what Red Hat lists as affected and unfixed
+internal/alpine    Alpine's security tracker: what it matches as potentially vulnerable, and which releases are supported
 internal/fixtimes  fix times derived outside a feed: aports history, vuln-list snapshots, first sighting, DHI catalog history
 internal/db        connection + embedded SQL migrations
 configs/sources.yaml   feeds and per-distro rules (copied into deploy/k8s/base for kustomize)
@@ -361,8 +381,9 @@ minutes on a laptop; the CVE list alone takes 15 seconds.
 
 `ingest sync chainguard echo` performs an incremental refresh through the
 index feeds; `ingest aggregate` rebuilds derived tables without fetching.
-`ingest triage debian redhat` reloads only the trackers (Debian's statuses,
-Red Hat's unfixed packages), and
+`ingest triage debian redhat alpine` reloads only the trackers (Debian's
+statuses, Red Hat's unfixed packages, Alpine's potentially vulnerable ones),
+and
 `ingest fix-dates debian` runs only the Debian upload-date lookup (both also
 run after every Debian load). The first run asks the snapshot archive about
 some 15,000 package versions; later runs only look up versions they have not
@@ -372,6 +393,8 @@ metadata.ftp-master.debian.org. Red Hat's tracker step downloads the 450 MB
 VEX archive to the scratch directory and reads its 24 GB of documents as a
 stream, then fetches the documents changed since; it took three minutes and
 under 1 GB of memory on a laptop, and reaches security.access.redhat.com.
+Alpine's tracker step fetches one page per supported release, took 24
+seconds, and reaches security.alpinelinux.org and alpinelinux.org.
 
 `ingest fixtimes alpine echo dhi` refreshes the derived fix times alone (they
 are also refreshed after every load of those feeds). It needs `git` on the
@@ -422,7 +445,9 @@ that feed (the daily reload, or `ingest advisories chainguard`); an
 incremental sync only re-reads advisories that have changed.
 Migration `0010` lets a tracker list unfixed packages itself, which is how
 Red Hat's are stored; they appear after `ingest triage redhat` or the next
-daily reload, and add about 2.3 million open package facts.
+daily reload, and add about 2.3 million open package facts. Alpine's are
+stored the same way and need no migration: they appear after `ingest triage
+alpine` or the next daily reload.
 
 All pods run as non-root with a read-only root filesystem and dropped
 capabilities; the namespace enforces the `restricted` Pod Security Standard.
@@ -544,6 +569,20 @@ Responses are cached in memory until the next successful ingest run.
 - Red Hat's open list is as fresh as its VEX documents: the weekly archive
   plus everything changed since. A CVE fixed by an erratum that the VEX
   document does not reflect yet stays open until it does.
+- Alpine's open list is a match on package versions by its security tracker,
+  not a list Alpine publishes, so it does not compare like for like with the
+  lists Debian, Red Hat and the others state themselves. It is likely to be
+  an undercount. The tracker finds a package only when its Alpine name is the
+  upstream product's, so it has nothing for the kernel (`linux-lts`),
+  chromium, python3, php, postgresql or openjdk. It lists a CVE only once NVD
+  has analysed it, about a month after publication: on 4 December 2026 it
+  had 1 CVE published in November against 41 from October. And only the
+  `main` repository of supported releases is read (3.22 to 3.24 that day;
+  3.25, released the day before, was not in the tracker yet). It also errs
+  the other way, since nobody reviews a match: of the 174 CVEs it listed for
+  3.24, Debian listed 101 as unfixed as well, 38 as fixed and 35 not at all.
+  A CVE that a newer release has fixed and an older supported one has not
+  counts as open, as for every distribution.
 - Counting per affected package weights CVEs by how many packages they touch.
   A kernel CVE is one row per kernel flavour per release in Ubuntu's feed and
   one per binary package per product stream in Red Hat's, so kernel CVEs

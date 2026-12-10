@@ -120,7 +120,7 @@ func unitSource(p params, n narrow, ranged bool, b *argBuilder) string {
 }
 
 // The columns every fix row carries, whatever the unit, besides its fix.
-const fixRowCols = "distro, cve_id, status, scanner_visible, cve_published, severity, cvss_score, state, state_note"
+const fixRowCols = "distro, cve_id, status, scanner_visible, cve_published, severity, cvss_score, state, state_note, lifecycle"
 
 // fixSource returns a subquery with one row per fix that can be timed: a fix
 // that shipped and carries a real date. It is what time to fix, the fixes per
@@ -430,21 +430,22 @@ func (s *Server) mttrDistribution(ctx context.Context, p params) ([]Bucket, erro
 	return out, rows.Err()
 }
 
-// OpenRow is one backlog cell: unfixed packages (or CVEs) of one severity, age
-// and tracker status. MinDays/MaxDays give the age bucket's range as in
-// Bucket. Reported is false for the statuses a vulnerability scanner does not
-// report; those are listed in the backlog but left out of the fixed and open
-// counts.
+// OpenRow is one backlog cell: unfixed packages (or CVEs) of one severity, age,
+// tracker status and version lifecycle. MinDays/MaxDays give the age bucket's
+// range as in Bucket. Reported is false for the statuses a vulnerability
+// scanner does not report; those are listed in the backlog but left out of
+// the fixed and open counts.
 type OpenRow struct {
-	Distro   string   `json:"distro"`
-	Severity string   `json:"severity"`
-	Age      string   `json:"age"`
-	Order    int      `json:"order"`
-	State    string   `json:"state"` // the tracker's status, "" when it gives none; see facts.OpenStates
-	Reported bool     `json:"reported"`
-	N        int64    `json:"n"`
-	MinDays  *float64 `json:"min_days"`
-	MaxDays  *float64 `json:"max_days"`
+	Distro    string   `json:"distro"`
+	Severity  string   `json:"severity"`
+	Age       string   `json:"age"`
+	Order     int      `json:"order"`
+	State     string   `json:"state"`     // the tracker's status, "" when it gives none; see facts.OpenStates
+	Lifecycle string   `json:"lifecycle"` // eol | current, "" when it is not known; see facts.LifecycleRankSQL
+	Reported  bool     `json:"reported"`
+	N         int64    `json:"n"`
+	MinDays   *float64 `json:"min_days"`
+	MaxDays   *float64 `json:"max_days"`
 }
 
 var ageNames = []string{"under 30 days", "30 to 90 days", "90 days to 1 year", "over 1 year"}
@@ -459,8 +460,8 @@ func (s *Server) backlog(ctx context.Context, p params) ([]OpenRow, error) {
 	}
 	q := fmt.Sprintf(`
 		SELECT distro, severity, CASE WHEN days < 30 THEN 0 WHEN days < 90 THEN 1 WHEN days < 365 THEN 2 ELSE 3 END AS age,
-		       state, scanner_visible, count(*)
-		FROM %s f WHERE %s GROUP BY 1,2,3,4,5 ORDER BY 1,2,3,%s,5`, src, strings.Join(where, " AND "), facts.StateRankSQL)
+		       state, lifecycle, scanner_visible, count(*)
+		FROM %s f WHERE %s GROUP BY 1,2,3,4,5,6 ORDER BY 1,2,3,%s,%s,6`, src, strings.Join(where, " AND "), facts.StateRankSQL, facts.LifecycleRankSQL)
 	rows, err := s.db.QueryContext(ctx, q, b.args...)
 	if err != nil {
 		return nil, err
@@ -469,7 +470,7 @@ func (s *Server) backlog(ctx context.Context, p params) ([]OpenRow, error) {
 	out := []OpenRow{}
 	for rows.Next() {
 		var r OpenRow
-		if err := rows.Scan(&r.Distro, &r.Severity, &r.Order, &r.State, &r.Reported, &r.N); err != nil {
+		if err := rows.Scan(&r.Distro, &r.Severity, &r.Order, &r.State, &r.Lifecycle, &r.Reported, &r.N); err != nil {
 			return nil, err
 		}
 		r.Age = ageNames[r.Order]
@@ -622,6 +623,14 @@ type CVEPackage struct {
 	State      string     `json:"state,omitempty"`      // open: the tracker's status, see facts.OpenStates
 	StateNote  string     `json:"state_note,omitempty"` // and its own wording
 	Reported   bool       `json:"reported"`             // a scanner reports it while unfixed
+	// Open, where the distribution has a lifecycle source and the package
+	// could be placed: whether upstream still maintains the version the
+	// package is built from (eol | current), which upstream release that is,
+	// and when upstream ended it.
+	Lifecycle      string  `json:"lifecycle,omitempty"`
+	Upstream       string  `json:"upstream,omitempty"`          // "Go 1.24"
+	UpstreamEOL    *string `json:"upstream_eol_from,omitempty"` // YYYY-MM-DD
+	LifecycleBasis string  `json:"lifecycle_source,omitempty"`  // "endoflife.date"
 }
 
 func (s *Server) cveDetail(ctx context.Context, id string) (*CVEDetail, error) {
@@ -639,8 +648,11 @@ func (s *Server) cveDetail(ctx context.Context, id string) (*CVEDetail, error) {
 		d.CWEs = []string{}
 	}
 	rows, err := s.db.QueryContext(ctx, `
-		SELECT distro, ecosystem, package, status, advisory_id, fix_time, days, state, COALESCE(state_note, ''), scanner_visible, fix_time_derived
-		FROM fact_cve_pkg WHERE cve_id = $1 ORDER BY distro, ecosystem, package`, id)
+		SELECT f.distro, f.ecosystem, f.package, f.status, f.advisory_id, f.fix_time, f.days, f.state, COALESCE(f.state_note, ''), f.scanner_visible,
+		       f.fix_time_derived, f.lifecycle, COALESCE(lc.product || ' ' || lc.cycle, ''), to_char(lc.eol_from, 'YYYY-MM-DD'), COALESCE(lc.source, '')
+		FROM fact_cve_pkg f
+		LEFT JOIN package_lifecycle lc ON f.lifecycle <> '' AND lc.distro = f.distro AND lc.package = f.package AND lc.lifecycle = f.lifecycle
+		WHERE f.cve_id = $1 ORDER BY f.distro, f.ecosystem, f.package`, id)
 	if err != nil {
 		return nil, err
 	}
@@ -649,7 +661,8 @@ func (s *Server) cveDetail(ctx context.Context, id string) (*CVEDetail, error) {
 	for rows.Next() {
 		var p CVEPackage
 		var days sql.NullFloat64
-		if err := rows.Scan(&p.Distro, &p.Ecosystem, &p.Package, &p.Status, &p.AdvisoryID, &p.FixTime, &days, &p.State, &p.StateNote, &p.Reported, &p.Derived); err != nil {
+		if err := rows.Scan(&p.Distro, &p.Ecosystem, &p.Package, &p.Status, &p.AdvisoryID, &p.FixTime, &days, &p.State, &p.StateNote, &p.Reported, &p.Derived,
+			&p.Lifecycle, &p.Upstream, &p.UpstreamEOL, &p.LifecycleBasis); err != nil {
 			return nil, err
 		}
 		p.Days = nf(days)

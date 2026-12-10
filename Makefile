@@ -4,7 +4,7 @@ export DATABASE_URL
 TAG ?= dev
 KIND_CLUSTER ?= vulnviz
 
-.PHONY: build test run-api run-web db-up db-down ingest-all ingest-cve ingest-advisories ingest-sync ingest-fix-dates ingest-fixtimes ingest-triage aggregate images kind-up kind-load kind-deploy kind-bootstrap kind-down manifests
+.PHONY: build test run-api run-web db-up db-down ingest-all ingest-cve ingest-advisories ingest-sync ingest-fix-dates ingest-fixtimes ingest-triage ingest-lifecycle aggregate images kind-up kind-load kind-deploy kind-bootstrap kind-down manifests
 
 build:            ## Build the Go binaries into bin/
 	go build -o bin/api ./cmd/api
@@ -57,6 +57,9 @@ ingest-fixtimes: build ## Derive fix times a feed does not publish (distros with
 
 ingest-triage: build ## Load the tracker's status of unfixed CVEs (distros with a triage source)
 	./bin/ingest triage $(DISTROS)
+
+ingest-lifecycle: build ## Say whether upstream still maintains each package's version (distros with a lifecycle source)
+	./bin/ingest lifecycle $(DISTROS)
 
 aggregate: build  ## Rebuild derived tables only
 	./bin/ingest aggregate

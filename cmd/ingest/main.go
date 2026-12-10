@@ -7,6 +7,7 @@
 //	ingest fix-dates [ids...]   date the fixes of untimed advisories (distros with a fix_dates source)
 //	ingest fixtimes [ids...]    derive fix times a feed does not publish (distros with a fix_times source)
 //	ingest triage [ids...]      load the tracker's status of unfixed CVEs (distros with a triage source)
+//	ingest lifecycle [ids...]   say whether upstream still maintains each package's version (distros with a lifecycle source)
 //	ingest aggregate            rebuild fact tables and monthly roll-ups
 //	ingest all                  cve + advisories + aggregate
 //	ingest migrate              apply schema migrations only
@@ -36,7 +37,7 @@ func main() {
 	tempDir := flag.String("temp-dir", envOr("VULNVIZ_TEMP", os.TempDir()), "scratch directory for downloads")
 	skipAgg := flag.Bool("no-aggregate", false, "do not rebuild derived tables after loading")
 	flag.Usage = func() {
-		fmt.Fprintln(os.Stderr, "usage: ingest [flags] <cve|advisories|sync|fix-dates|fixtimes|triage|aggregate|all|migrate> [distro ids...]")
+		fmt.Fprintln(os.Stderr, "usage: ingest [flags] <cve|advisories|sync|fix-dates|fixtimes|triage|lifecycle|aggregate|all|migrate> [distro ids...]")
 		flag.PrintDefaults()
 	}
 	flag.Parse()
@@ -89,8 +90,8 @@ func main() {
 
 	var failed bool
 	// After a distro's advisories are loaded, fill in what the feed leaves
-	// out: the dates of fixes it does not date, and the tracker's status of the
-	// CVEs it has not fixed.
+	// out: the dates of fixes it does not date, the tracker's status of the
+	// CVEs it has not fixed, and whether their versions are still maintained.
 	loadTriage := func(d config.Distro) {
 		if d.Triage == nil {
 			return
@@ -108,8 +109,21 @@ func main() {
 			failed = true
 		}
 	}
+	// Whether upstream still maintains the version of each package the
+	// distro's advisories name. Read again after every load, since versions
+	// reach their end of life whether or not the feed changes.
+	loadLifecycle := func(d config.Distro) {
+		if d.Lifecycle == nil {
+			return
+		}
+		if _, err := ingest.LoadLifecycle(ctx, conn, client, d); err != nil {
+			slog.Error("lifecycle load failed", "distro", d.ID, "err", err)
+			failed = true
+		}
+	}
 	afterLoad := func(d config.Distro) {
 		loadTriage(d)
+		loadLifecycle(d)
 		syncFixTimes(d)
 		if d.FixDates == nil {
 			return
@@ -187,6 +201,16 @@ func main() {
 				continue
 			}
 			loadTriage(d)
+		}
+	case "lifecycle":
+		for _, d := range selected() {
+			if d.Lifecycle == nil {
+				if len(args) > 0 {
+					slog.Info("no lifecycle source; nothing to do", "distro", d.ID)
+				}
+				continue
+			}
+			loadLifecycle(d)
 		}
 	case "aggregate":
 		*skipAgg = false

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react'
-import { openStates } from './palette'
+import { lifecycles, openStates } from './palette'
 
 export type SortKey = 'days' | 'published' | 'fixed' | 'severity'
 
@@ -19,6 +19,7 @@ export interface Browse {
   max: string              // days, exclusive; '' = no upper bound
   undated: boolean         // only fixes that carry no date (fixed only)
   state: string            // one tracker status of an open CVE (see openStates), '' = any (open only)
+  lifecycle: string        // whether upstream still maintains the open package's version (see lifecycles), '' = any (open only)
   month: string            // one 'YYYY-MM', '' = the whole range: on the charts' month basis for timed fixes, of CVE publication otherwise
   anyDate: boolean         // CVEs published at any time, not only in the date range (what the backlog counts); not for timed fixes
   unreported: boolean      // include open CVEs a scanner does not report (the backlog does; the charts do not)
@@ -30,7 +31,7 @@ export interface Browse {
 }
 
 export const browseDefaults: Browse = {
-  status: 'timed', distro: '', severity: 'all', min: '', max: '', undated: false, state: '', month: '', anyDate: false, unreported: false,
+  status: 'timed', distro: '', severity: 'all', min: '', max: '', undated: false, state: '', lifecycle: '', month: '', anyDate: false, unreported: false,
   pkg: '', q: '', sort: 'days', dir: 'desc', page: 0,
 }
 
@@ -43,7 +44,7 @@ export function bucketRange(r: { min_days: number | null; max_days: number | nul
 }
 
 const key: Record<keyof Browse, string> = {
-  status: 'b_status', distro: 'b_distro', severity: 'b_severity', min: 'b_min', max: 'b_max', undated: 'b_undated', state: 'b_state',
+  status: 'b_status', distro: 'b_distro', severity: 'b_severity', min: 'b_min', max: 'b_max', undated: 'b_undated', state: 'b_state', lifecycle: 'b_version',
   month: 'b_month', anyDate: 'b_any', unreported: 'b_unreported', pkg: 'b_pkg', q: 'b_q', sort: 'b_sort', dir: 'b_dir', page: 'b_page',
 }
 
@@ -65,6 +66,7 @@ function read(): Browse {
     min: number('min'), max: number('max'),
     undated: q.get(key.undated) === '1',
     state: oneOf('state', openStates, '' as typeof openStates[number] | ''),
+    lifecycle: oneOf('lifecycle', lifecycles, '' as typeof lifecycles[number] | ''),
     month: /^\d{4}-\d{2}$/.test(month) ? month : '',
     anyDate: q.get(key.anyDate) === '1',
     unreported: q.get(key.unreported) === '1',

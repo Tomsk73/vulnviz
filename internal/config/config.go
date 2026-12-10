@@ -137,6 +137,18 @@ type FixTimeHistory struct {
 	Ecosystem string `yaml:"ecosystem"`
 }
 
+// Lifecycle describes a catalogue of upstream release cycles, read to say
+// whether the version an unfixed package is built from is still maintained
+// upstream or has reached its end of life. It only suits a feed that puts
+// the version stream in the package name (go-1.24, gitlab-rails-ce-18.8).
+type Lifecycle struct {
+	// Type is "endoflife_date": the catalogue endoflife.date publishes.
+	Type string `yaml:"type"`
+	// URL is the catalogue of every product with its release cycles
+	// (https://endoflife.date/api/v1/products/full).
+	URL string `yaml:"url"`
+}
+
 // Distro is one tracked distribution.
 type Distro struct {
 	ID          string  `yaml:"id"`
@@ -153,8 +165,11 @@ type Distro struct {
 	// ReleasedOnly, when set, leaves the distro's unreleased version out.
 	ReleasedOnly *ReleasedOnly `yaml:"released_only"`
 	// Triage, when set, adds the tracker's status of unfixed CVEs.
-	Triage  *Triage `yaml:"triage"`
-	Enabled *bool   `yaml:"enabled"`
+	Triage *Triage `yaml:"triage"`
+	// Lifecycle, when set, says of each unfixed package whether upstream
+	// still maintains its version.
+	Lifecycle *Lifecycle `yaml:"lifecycle"`
+	Enabled   *bool      `yaml:"enabled"`
 }
 
 // CVESource describes where the CVE list comes from.
@@ -239,6 +254,9 @@ func Load(path string) (*Config, error) {
 			default:
 				return nil, fmt.Errorf("distro %s: unknown triage type %q", d.ID, t.Type)
 			}
+		}
+		if l := d.Lifecycle; l != nil && (l.Type != "endoflife_date" || l.URL == "") {
+			return nil, fmt.Errorf("distro %s: lifecycle needs type endoflife_date and a url", d.ID)
 		}
 		for _, s := range []*Source{d.Bulk, d.Incremental} {
 			if s == nil {

@@ -26,14 +26,19 @@ func SyncDistros(ctx context.Context, conn *sql.DB, cfg *config.Config) error {
 	for i, d := range cfg.Distros {
 		// Published to the dashboard: the rules, plus where undated fixes get
 		// their dates from, if anywhere, whether fix times are derived from
-		// outside the feed, and which tracker says what is unfixed.
+		// outside the feed, which tracker says what is unfixed, and what says
+		// whether an unfixed package's version is still maintained upstream.
 		pub := struct {
 			config.Rules
-			FixDates       string `json:"fix_dates,omitempty"`
-			FixTimeSource  string `json:"fix_time_source,omitempty"`
-			OpenListSource string `json:"open_list_source,omitempty"`
-			ReleasedOnly   bool   `json:"released_only,omitempty"`
+			FixDates        string `json:"fix_dates,omitempty"`
+			FixTimeSource   string `json:"fix_time_source,omitempty"`
+			OpenListSource  string `json:"open_list_source,omitempty"`
+			LifecycleSource string `json:"lifecycle_source,omitempty"`
+			ReleasedOnly    bool   `json:"released_only,omitempty"`
 		}{Rules: d.Rules, ReleasedOnly: d.ReleasedOnly != nil}
+		if d.Lifecycle != nil {
+			pub.LifecycleSource = d.Lifecycle.Type
+		}
 		if d.FixDates != nil {
 			pub.FixDates = d.FixDates.Type
 		}

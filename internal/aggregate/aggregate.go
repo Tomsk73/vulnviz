@@ -62,6 +62,11 @@ const (
 // joined as t), else what its own feed says, else nothing.
 const openStateExpr = `COALESCE(t.state, p.state, '')`
 
+// Whether upstream still maintains the version an unfixed package is built
+// from (package_lifecycle, joined as lc): "current", "eol", or empty when it
+// is not known. Only distributions with a lifecycle source have rows there.
+const lifecycleExpr = `COALESCE(lc.lifecycle, '')`
+
 // daysSince is the number of days from the CVE's publication to a moment.
 func daysSince(moment string) string {
 	return `ROUND((EXTRACT(EPOCH FROM ` + moment + ` - c.published) / 86400)::numeric, 3)`
@@ -95,7 +100,7 @@ var steps = []struct {
 		SELECT DISTINCT ON (a.distro, ac.cve_id, p.ecosystem, p.package)
 		       a.distro, ac.cve_id, p.ecosystem, p.package, 'fixed', true, a.id, a.kind, c.published,
 		       ` + fixTimeExpr + `, ` + daysSince(fixTimeExpr) + `,
-		       ` + sevExpr + `, ` + sevSrcExpr + `, COALESCE(c.cvss_score, ds.cvss_score), '', NULL, ` + isDerivedExpr + `
+		       ` + sevExpr + `, ` + sevSrcExpr + `, COALESCE(c.cvss_score, ds.cvss_score), '', NULL, ` + isDerivedExpr + `, ''
 		FROM advisories a
 		JOIN advisory_cves ac ON ac.distro = a.distro AND ac.advisory_id = a.id
 		JOIN advisory_packages p ON p.distro = a.distro AND p.advisory_id = a.id
@@ -108,18 +113,20 @@ var steps = []struct {
 		ORDER BY a.distro, ac.cve_id, p.ecosystem, p.package, a.fix_time_trusted DESC, ` + fixTimeExpr + ` NULLS LAST, a.id;
 		-- Open packages: listed as affected with no fixed version, and not fixed
 		-- by another advisory. Their age runs to this rebuild. The tracker's
-		-- status says why they are open, and whether a scanner reports them.
+		-- status says why they are open, and whether a scanner reports them;
+		-- the lifecycle, whether upstream still maintains the package's version.
 		INSERT INTO fact_cve_pkg (` + factCols + `)
 		SELECT DISTINCT ON (a.distro, ac.cve_id, p.ecosystem, p.package)
 		       a.distro, ac.cve_id, p.ecosystem, p.package, 'open', NOT ` + facts.HiddenSQL(openStateExpr) + `, a.id, a.kind, c.published,
 		       NULL, ` + daysSince(`now()`) + `,
-		       ` + sevExpr + `, ` + sevSrcExpr + `, COALESCE(c.cvss_score, ds.cvss_score), ` + openStateExpr + `, t.note, false
+		       ` + sevExpr + `, ` + sevSrcExpr + `, COALESCE(c.cvss_score, ds.cvss_score), ` + openStateExpr + `, t.note, false, ` + lifecycleExpr + `
 		FROM advisories a
 		JOIN advisory_cves ac ON ac.distro = a.distro AND ac.advisory_id = a.id
 		JOIN advisory_packages p ON p.distro = a.distro AND p.advisory_id = a.id
 		` + cveJoin + `
 		` + sevJoin + `
 		LEFT JOIN triage t ON t.distro = a.distro AND t.cve_id = ac.cve_id AND t.ecosystem = p.ecosystem AND t.package = p.package
+		LEFT JOIN package_lifecycle lc ON lc.distro = a.distro AND lc.package = p.package
 		WHERE a.withdrawn IS NULL AND p.fixed IS NULL
 		  AND NOT EXISTS (SELECT 1 FROM fact_cve_pkg f
 		                  WHERE f.distro = a.distro AND f.cve_id = ac.cve_id AND f.ecosystem = p.ecosystem AND f.package = p.package)
@@ -136,10 +143,11 @@ var steps = []struct {
 		            ELSE COALESCE(ds.severity, t.severity, 'unknown') END,
 		       CASE WHEN c.severity IS NOT NULL AND c.severity <> 'unknown' THEN 'cve'
 		            WHEN COALESCE(ds.severity, t.severity) IS NOT NULL THEN 'distro' ELSE 'unknown' END,
-		       COALESCE(c.cvss_score, ds.cvss_score), t.state, t.note, false
+		       COALESCE(c.cvss_score, ds.cvss_score), t.state, t.note, false, ` + lifecycleExpr + `
 		FROM triage t
 		JOIN cves c ON c.id = t.cve_id AND c.state = 'PUBLISHED' AND c.published IS NOT NULL
 		LEFT JOIN distro_cve_severity ds ON ds.distro = t.distro AND ds.cve_id = t.cve_id
+		LEFT JOIN package_lifecycle lc ON lc.distro = t.distro AND lc.package = t.package
 		WHERE t.lists AND t.package <> ''
 		  AND NOT EXISTS (SELECT 1 FROM fact_cve_pkg f
 		                  WHERE f.distro = t.distro AND f.cve_id = t.cve_id AND f.ecosystem = t.ecosystem AND f.package = t.package);
@@ -150,7 +158,7 @@ var steps = []struct {
 		INSERT INTO fact_cve_pkg (` + factCols + `)
 		SELECT t.distro, t.cve_id, '', '', 'open', false, '', 'TRIAGE', c.published, NULL, ` + daysSince(`now()`) + `,
 		       COALESCE(NULLIF(c.severity, ''), 'unknown'), CASE WHEN c.severity IS NOT NULL AND c.severity NOT IN ('', 'unknown') THEN 'cve' ELSE 'unknown' END,
-		       c.cvss_score, t.state, t.note, false
+		       c.cvss_score, t.state, t.note, false, ''
 		FROM triage t
 		JOIN cves c ON c.id = t.cve_id AND c.state = 'PUBLISHED' AND c.published IS NOT NULL
 		WHERE t.ecosystem = '' AND t.package = ''

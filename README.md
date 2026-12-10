@@ -32,7 +32,7 @@ The overview (`/`) compares the distributions:
 | Time to remediate by month | Median / p25 / p75 / p90 / mean days to fix per month, one line per distribution | same |
 | How long fixes take | Share of fixes that shipped before publication, within 1 day, 1 week, 30 days, 90 days, 1 year, longer | same |
 | Fixed and still open | What became of the CVEs published each month: how many are fixed and how many still open, or the same split by severity, as small multiples | `agg_affected` / same |
-| Open right now | Everything unfixed today, whenever its CVE was published: by age, by severity, and by the status the distribution gives it (Debian: no advisory planned, postponed, ignored ...; Chainguard: waiting for an upstream fix, fix not planned ...) | same |
+| Open right now | Everything unfixed today, whenever its CVE was published: by age, by severity, and by the status the distribution gives it (Debian: no advisory planned, postponed, ignored ...; Chainguard: waiting for an upstream fix, fix not planned ...). Chainguard's statuses are each split into "Version EOL" and "Current version": whether upstream still maintains the version the unfixed package is built from (see "Version EOL or current version") | same |
 | CVEs published per month | The upstream volume everyone is working against, by severity | `agg_cves_monthly` |
 | Browse CVEs | What is behind a number: the fixes that were timed, or everything a distribution lists as affected, fixed or open, narrowed by days to fix or days open, severity, status, package or CVE ID. For example, the CVEs Debian took 90 days or more to fix, or the ones Ubuntu has had open for over a year | same |
 | CVE lookup | One CVE: every package each distribution lists as affected, whether it is fixed, and how long that took | `cves`, `fact_cve_pkg` |
@@ -102,6 +102,7 @@ now" holds everything open whatever its date.
 | Debian tracker | [security-tracker.debian.org JSON export](https://security-tracker.debian.org/tracker/data/json) for the status of every open CVE per release, and the tracker's raw `data/CVE/list` on salsa.debian.org for the CVEs not yet analysed | JSON, text | 95 MB and 68 MB uncompressed, ~15k statuses and ~1k unanalysed CVEs |
 | Debian upload dates | [snapshot.debian.org](https://snapshot.debian.org) API: every version of a source package ever uploaded and when each first appeared; the package's changelog from `metadata.ftp-master.debian.org/changelogs` for uploads before March 2005; `deb.debian.org/debian/dists/stable/Release` for the current stable version | JSON, Debian changelog | ~15k package versions on the first run, then only new ones |
 | Alpine | OSV.dev bundle `Alpine/all.zip`; fix times from the [aports](https://gitlab.alpinelinux.org/alpine/aports) git history (`master` and `3.x-stable`) | OSV, git | 9 MB, ~11k; aports clone ~700 MB |
+| Upstream release cycles | [endoflife.date](https://endoflife.date/) `api/v1/products/full`: every product it tracks with its release cycles, and for each whether upstream has ended it and when. Read for Chainguard, to say whether the version an unfixed package is built from is still maintained | JSON | 3 MB, ~490 products |
 | Alpine tracker | [security.alpinelinux.org](https://security.alpinelinux.org/) `branch/<release>-main`, for each release that [releases.json](https://alpinelinux.org/releases.json) lists as still supported. Read for what the tracker matches as potentially vulnerable and unfixed | JSON | 3 to 13 MB per release, ~800 packages |
 
 The direct `all.json` feeds from Chainguard and Echo are indexes of
@@ -297,6 +298,58 @@ kept with the fact (`state`):
   million packages across 37,222 CVEs and 339 products, two thirds of them
   "Fix deferred".
 
+### Version EOL or current version
+
+"Fix not planned" and "waiting for an upstream fix" read differently once it
+is known whether the upstream project still maintains the version at all.
+Chainguard's feed does not say, but its package names carry the version
+stream (`go-1.24`, `gitlab-rails-ce-fips-18.8`, `linux-server-7.2-bootc`), so
+vulnviz works it out for each unfixed package (`internal/lifecycle`):
+
+1. The first part of the name that is nothing but a dotted number is the
+   release cycle; the parts before it are the product. A name with no such
+   part (`glibc`, `py3.12-requests`) is left unplaced.
+2. The product is looked up in [endoflife.date](https://endoflife.date/)'s
+   record of upstream release cycles, by the names and aliases it lists. A
+   flavour is found under its product by peeling prefixes and suffixes
+   (`commercial-`, `eco-`, `-fips`, `-slim` ...); a short table maps builds
+   and components to the product whose version they carry (`linux-server` to
+   the Linux kernel, `k3s` to Kubernetes, `openjdk` to the community releases
+   that Eclipse Temurin tracks); and the components of a few products
+   (`gitlab-*`, `calico-*`, `istio-*`, `kyverno-*` ...) belong to it when
+   their version is exactly one of its cycles.
+3. The version is placed in the cycle of that name, or the longest cycle
+   that is a prefix of it (3.3.6 in 3.3). A version shorter than the cycle
+   names (`ffmpeg-7` against 7.0 and 7.1) stands for all of them.
+
+A package is **Version EOL** when upstream has ended every cycle it stands
+for, and **Current version** when upstream still maintains any of them.
+Everything else is **Version not known**: nothing is guessed. A number that
+only resembles a version is not matched (`linux-raspberry-pi-4` is named
+after the board, `go-getter-2` is another project).
+
+`ingest lifecycle` stores the answer per package in `package_lifecycle`, with
+the product, the cycle and the date upstream ended it; the rebuild copies it
+to each open fact (`lifecycle`: `eol`, `current`, or empty). A CVE takes the
+lifecycle of the packages its status comes from, the unfixed ones with the
+least settled status: one of them in a current version makes the CVE
+"current", and it is "Version EOL" only when every one of them is.
+
+On 10 December 2026 that placed 87% of Chainguard's 80,329 unfixed packages:
+46,651 in a version upstream has ended, 23,565 in a current one, and 10,113
+not known (no version in the name, or a product endoflife.date does not
+list, such as the Datadog agent, Kayenta, StarRocks and Tekton). The two main
+statuses split very differently. Of the packages marked "fix not planned",
+87% are in an ended version and under 1% in a current one. Of those "waiting
+for an upstream fix", 47% are in an ended version and 42% in a current one.
+Counted by CVE, 1,984 of the 4,758 open CVEs are Version EOL, 1,660 Current
+version and 1,114 not known.
+
+This is about the package's own version, not about what it bundles: most of
+these CVEs are in a dependency built into the package, and the dependency
+has a lifecycle of its own that is not looked at. Time to fix and the counts
+of fixed and open are not changed by any of it.
+
 Alpine says nothing itself. Every package its security tracker matches is
 stored as `detected`: found by a match, assessed by nobody.
 
@@ -347,7 +400,7 @@ Other conventions:
 
 ```
 cmd/api            REST API server
-cmd/ingest         ingestion CLI (cve | advisories | sync | fix-dates | fixtimes | triage | aggregate | all | migrate)
+cmd/ingest         ingestion CLI (cve | advisories | sync | fix-dates | fixtimes | triage | lifecycle | aggregate | all | migrate)
 internal/facts     what the fact builder and the API share: statuses, scanner visibility, the CVE roll-up
 internal/cve       CVE 5.x parsing            internal/osv      OSV parsing + distro rules
 internal/cvss      CVSS scoring/buckets       internal/ingest   fetch, zip streaming, COPY loaders, fix-date lookup
@@ -356,6 +409,7 @@ internal/debian    dpkg version ordering; snapshot archive, changelog and securi
 internal/redhat    CSAF VEX documents: what Red Hat lists as affected and unfixed
 internal/alpine    Alpine's security tracker: what it matches as potentially vulnerable, and which releases are supported
 internal/fixtimes  fix times derived outside a feed: aports history, vuln-list snapshots, first sighting, DHI catalog history
+internal/lifecycle whether upstream still maintains a package's version: package name to product and release cycle, looked up in endoflife.date
 internal/db        connection + embedded SQL migrations
 configs/sources.yaml   feeds and per-distro rules (copied into deploy/k8s/base for kustomize)
 web/               Vite + React + TypeScript dashboard: overview and per-distribution pages (hand-rolled SVG charts)
@@ -395,6 +449,11 @@ stream, then fetches the documents changed since; it took three minutes and
 under 1 GB of memory on a laptop, and reaches security.access.redhat.com.
 Alpine's tracker step fetches one page per supported release, took 24
 seconds, and reaches security.alpinelinux.org and alpinelinux.org.
+
+`ingest lifecycle chainguard` re-reads only the upstream release cycles (it
+also runs after every Chainguard load, bulk or incremental, because versions
+reach their end of life whether or not the feed changes). It fetches one 3 MB
+document from endoflife.date and takes about a second.
 
 `ingest fixtimes alpine echo dhi` refreshes the derived fix times alone (they
 are also refreshed after every load of those feeds). It needs `git` on the
@@ -448,6 +507,11 @@ Red Hat's are stored; they appear after `ingest triage redhat` or the next
 daily reload, and add about 2.3 million open package facts. Alpine's are
 stored the same way and need no migration: they appear after `ingest triage
 alpine` or the next daily reload.
+Migration `0011` adds the lifecycle of an unfixed package's version. The
+split into "Version EOL" and "Current version" appears after `ingest
+lifecycle chainguard` or the next sync of that feed; until then every open
+Chainguard package reads as "Version not known". The ingest jobs must be able
+to reach endoflife.date.
 
 All pods run as non-root with a read-only root filesystem and dropped
 capabilities; the namespace enforces the `restricted` Pod Security Standard.
@@ -477,12 +541,12 @@ in the range | `all`).
 | `GET /api/v1/mttr/summary` | the same without month, for the whole range, per severity and for all of them |
 | `GET /api/v1/mttr/distribution` | timed fixes per distribution in buckets of days, each with `min_days`/`max_days` |
 | `GET /api/v1/affected/monthly` | `{distro, month, severity, fixed, open}` by month of CVE publication, counting what a scanner reports. Ignores `basis` and `scope` |
-| `GET /api/v1/backlog` | what is open now, whatever its CVE's date: per distribution × severity × age bucket × `state`, each with `min_days`/`max_days` and `reported` (false for statuses a scanner does not report). Ignores `from`/`to`, `basis` and `scope` |
+| `GET /api/v1/backlog` | what is open now, whatever its CVE's date: per distribution × severity × age bucket × `state` × `lifecycle` (`eol`, `current`, or empty where it is not known), each with `min_days`/`max_days` and `reported` (false for statuses a scanner does not report). Ignores `from`/`to`, `basis` and `scope` |
 | `GET /api/v1/breakdown` | one distribution (`distros` must name exactly one) split `by=release` (default) or `by=package`: `{rows, total, limit, offset}` with `{key, affected, fixed, open, oldest_open_days, fixes, before_publication, median, p90}` per row |
 | `GET /api/v1/cves/monthly` | CVEs published per month by severity |
 | `GET /api/v1/records` | one page of what is behind the charts: `{rows, total, limit, offset}` |
 | `GET /api/v1/ecosystems?distro=` | releases/ecosystems with the number of affected packages |
-| `GET /api/v1/cve/{id}` | CVE detail with `packages`: every package each distribution lists as affected, its `status`, `fix_time`, `days` and `state` |
+| `GET /api/v1/cve/{id}` | CVE detail with `packages`: every package each distribution lists as affected, its `status`, `fix_time`, `days` and `state`; an unfixed package whose version could be placed also has `lifecycle`, `upstream` ("Go 1.24"), `upstream_eol_from` and `lifecycle_source` |
 | `GET /api/v1/status` | dataset counts and recent ingest runs |
 | `GET /healthz`, `GET /readyz` | liveness, readiness |
 
@@ -496,6 +560,7 @@ in the range | `all`).
 | `min_days`, `max_days` | days from the CVE's publication to the fix (negative when the fix came first), or to the last rebuild when open; `min_days` is inclusive, `max_days` exclusive. A fix with no date never matches |
 | `undated` | `true` for fixes with no date; `fixed` only |
 | `state` | `open` only: one status (`unanalysed`, `undetermined`, `detected`, `confirmed`, `pending-upstream`, `no-dsa`, `postponed`, `no-fix-planned`, `ignored`, `end-of-life`, `unimportant`), or `none` for no status |
+| `lifecycle` | `open` only: `eol` (upstream has ended the version the package is built from), `current` (upstream still maintains it) or `unknown` |
 | `month` | one `YYYY-MM`: on the month basis for `timed`, of CVE publication otherwise |
 | `package` | one package, by its exact name |
 | `q` | a CVE ID (exact once complete, a prefix before that) or part of a package name |
@@ -538,6 +603,9 @@ Responses are cached in memory until the next successful ingest run.
   tooltip listing every series at the hovered X, and a table view.
 - Fixed against still open uses the two ends of that same ramp, so the darker
   mark is always the worse outcome (in dark mode, the brighter one).
+  "Current version" against "Version EOL" is drawn the same way: the darker
+  mark is the open CVE in a version upstream still maintains, and what
+  cannot be placed is the ramp's neutral grey.
 - A distribution's own page shows one series, so it can show spread: its
   monthly chart draws the median over a band for the middle half of the fixes,
   with the 90th percentile as a neutral line, instead of one line per
@@ -569,6 +637,13 @@ Responses are cached in memory until the next successful ingest run.
 - Red Hat's open list is as fresh as its VEX documents: the weekly archive
   plus everything changed since. A CVE fixed by an erratum that the VEX
   document does not reflect yet stays open until it does.
+- "Version EOL" and "Current version" are vulnviz's reading of Chainguard's
+  package names against endoflife.date, not something Chainguard's feed
+  states, and they describe the package's own version stream. A current
+  package can be open because of a library it bundles whose own version has
+  ended, and the other way round. endoflife.date is maintained by volunteers
+  and can lag or differ from the date a vendor uses; about one unfixed
+  package in eight cannot be placed at all.
 - Alpine's open list is a match on package versions by its security tracker,
   not a list Alpine publishes, so it does not compare like for like with the
   lists Debian, Red Hat and the others state themselves. It is likely to be

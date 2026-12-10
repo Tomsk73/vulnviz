@@ -32,6 +32,14 @@ function openListBasis(r: DistroInfo['rules']): string | null {
   return null
 }
 
+/** What says whether the version an unfixed package is built from is still maintained upstream, for the feeds that can be asked. */
+function lifecycleBasis(r: DistroInfo['rules']): string | null {
+  switch (r.lifecycle_source) {
+    case 'endoflife_date': return 'whether upstream still maintains the version each unfixed package is built from: the version stream in the package name, looked up in endoflife.date\'s release cycles. Not stated by the feed, and not about what a package bundles'
+  }
+  return null
+}
+
 /** One feed: the rule it is read by and what that produced. With link, its name leads to the distribution's page. */
 export function FeedNote({ d, link }: { d: DistroInfo; link?: boolean }) {
   return (
@@ -50,6 +58,7 @@ export function FeedNote({ d, link }: { d: DistroInfo; link?: boolean }) {
         <dt>CVEs still open</dt><dd>{int(d.open_cves)}{d.unreported_cves > 0 && <span style={{ color: 'var(--ink-3)' }}> (and {int(d.unreported_cves)} a scanner does not report)</span>}</dd>
         <dt>Fix time basis</dt><dd>{fixTimeBasis(d.rules)}</dd>
         {openListBasis(d.rules) && <><dt>Open list</dt><dd>{openListBasis(d.rules)}</dd></>}
+        {lifecycleBasis(d.rules) && <><dt>Version EOL or current</dt><dd>{lifecycleBasis(d.rules)}</dd></>}
         {d.rules.released_only && <><dt>Releases counted</dt><dd>released versions only; the testing release is left out</dd></>}
         <dt>Last refresh</dt><dd>{dateTime(d.last_ingest)}{d.last_ingest_ok === false && <span className="error"> (failed)</span>}</dd>
       </dl>

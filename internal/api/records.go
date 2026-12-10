@@ -31,22 +31,26 @@ const (
 // lists as affected by the CVEs published in the range (unitSource), where a
 // CVE is fixed only once every affected package is.
 type recordParams struct {
-	Status   string     // timed | fixed | open | all
-	AnyDate  bool       // fixed, open, all: lift the date range, as the backlog counts
-	Reported bool       // fixed, open, all: only what a vulnerability scanner reports, as the charts count
-	MinDays  *float64   // days from CVE publication to the fix, or to the last rebuild when open; inclusive
-	MaxDays  *float64   // exclusive
-	Undated  bool       // only fixes that carry no date (fixed only)
-	State    int        // 1-based position in facts.OpenStates of the status to keep (open only); 0 keeps all
-	Month    *time.Time // one month: of the charts' month basis for timed fixes, of CVE publication otherwise
-	CVE      string     // exact CVE ID
-	CVELike  string     // LIKE pattern on the CVE ID
-	PkgLike  string     // ILIKE pattern on the package name
-	Package  string     // exact package name
-	Sort     string     // days | published | fixed | severity
-	Desc     bool
-	Limit    int
-	Offset   int
+	Status   string   // timed | fixed | open | all
+	AnyDate  bool     // fixed, open, all: lift the date range, as the backlog counts
+	Reported bool     // fixed, open, all: only what a vulnerability scanner reports, as the charts count
+	MinDays  *float64 // days from CVE publication to the fix, or to the last rebuild when open; inclusive
+	MaxDays  *float64 // exclusive
+	Undated  bool     // only fixes that carry no date (fixed only)
+	State    int      // 1-based position in facts.OpenStates of the status to keep (open only); 0 keeps all
+	// Lifecycle keeps the open records whose version has this lifecycle
+	// (eol, current, or empty for not known) when ByLifecycle is set.
+	Lifecycle   string
+	ByLifecycle bool
+	Month       *time.Time // one month: of the charts' month basis for timed fixes, of CVE publication otherwise
+	CVE         string     // exact CVE ID
+	CVELike     string     // LIKE pattern on the CVE ID
+	PkgLike     string     // ILIKE pattern on the package name
+	Package     string     // exact package name
+	Sort        string     // days | published | fixed | severity
+	Desc        bool
+	Limit       int
+	Offset      int
 }
 
 var (
@@ -130,6 +134,14 @@ func parseRecordParams(r *http.Request) (recordParams, error) {
 			return rp, fmt.Errorf("unknown state %q", v)
 		}
 	}
+	if v := q.Get("lifecycle"); v != "" {
+		if rp.Status != "open" {
+			return rp, fmt.Errorf("lifecycle applies to open records only")
+		}
+		if rp.Lifecycle, rp.ByLifecycle = facts.Lifecycle(v); !rp.ByLifecycle {
+			return rp, fmt.Errorf("lifecycle must be eol, current or unknown")
+		}
+	}
 	if v := q.Get("month"); v != "" {
 		m, err := parseMonth(v, false)
 		if err != nil {
@@ -199,6 +211,7 @@ type Record struct {
 	AdvisoryID   string     `json:"advisory_id"`
 	State        string     `json:"state,omitempty"`      // open records: the tracker's status, see facts.OpenStates
 	StateNote    string     `json:"state_note,omitempty"` // and its own wording, e.g. "Minor issue"
+	Lifecycle    string     `json:"lifecycle,omitempty"`  // open records: eol | current where the version's lifecycle is known
 	Reported     bool       `json:"reported"`             // a vulnerability scanner reports it while unfixed
 	Ecosystem    string     `json:"ecosystem,omitempty"`
 	Package      string     `json:"package,omitempty"`
@@ -251,6 +264,9 @@ func recordCore(p params, rp recordParams, b *argBuilder) string {
 	if rp.State > 0 {
 		where = append(where, facts.StateRankSQL+" = "+b.add(rp.State))
 	}
+	if rp.ByLifecycle {
+		where = append(where, "lifecycle = "+b.add(rp.Lifecycle))
+	}
 	return src + " f WHERE " + strings.Join(where, " AND ")
 }
 
@@ -290,7 +306,7 @@ func recordQueries(p params, rp recordParams) (countQ string, countArgs []any, p
 	from := recordCore(p, rp, pb)
 	order := recordOrder(p, rp)
 	page := fmt.Sprintf("ORDER BY %s LIMIT %s OFFSET %s", order, pb.add(rp.Limit), pb.add(rp.Offset))
-	cols := "distro, cve_id, status, severity, cvss_score, cve_published, fix_time, days, advisory_id, state, state_note, scanner_visible"
+	cols := "distro, cve_id, status, severity, cvss_score, cve_published, fix_time, days, advisory_id, state, state_note, scanner_visible, lifecycle"
 	if p.Unit == "package" {
 		pageQ = fmt.Sprintf("SELECT %s, ecosystem, package, 1::bigint, NULL::text[] FROM %s %s", cols, from, page)
 		return countQ, cb.args, pageQ, pb.args
@@ -342,7 +358,7 @@ func (s *Server) records(ctx context.Context, p params, rp recordParams) (*Recor
 			var names pq.StringArray
 			var note sql.NullString
 			if err := rows.Scan(&r.Distro, &r.CVE, &r.Status, &r.Severity, &score, &r.CVEPublished, &r.FixTime, &days,
-				&r.AdvisoryID, &r.State, &note, &r.Reported, &r.Ecosystem, &r.Package, &r.Packages, &names); err != nil {
+				&r.AdvisoryID, &r.State, &note, &r.Reported, &r.Lifecycle, &r.Ecosystem, &r.Package, &r.Packages, &names); err != nil {
 				return err
 			}
 			r.CVSSScore, r.Days, r.PackageNames, r.StateNote = nf(score), nf(days), names, note.String

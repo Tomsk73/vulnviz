@@ -8,6 +8,14 @@ function statusText(p: CVEPackage): string {
   return p.state ? `Not fixed: ${openStateLabel[p.state].toLowerCase()}` : 'Not fixed'
 }
 
+/** "Version EOL: Go 1.24 ended upstream 10 Feb 2026", "Current version: Go 1.27 is maintained upstream"; nothing where the lifecycle is not known. */
+function lifecycleText(p: CVEPackage): string {
+  if (p.status !== 'open' || !p.lifecycle) return ''
+  const upstream = p.upstream || 'it'
+  if (p.lifecycle === 'eol') return `Version EOL: ${upstream} ${p.upstream_eol_from ? `ended upstream ${date(p.upstream_eol_from)}` : 'has ended upstream'}`
+  return `Current version: ${upstream} is maintained upstream`
+}
+
 /** Days from the CVE's publication to the fix, or how long the package has been open. */
 function daysText(p: CVEPackage): string {
   if (p.days == null) return '–'
@@ -41,7 +49,11 @@ export function CveCard({ detail, distros, embedded }: { detail: CVEDetail; dist
               <tr key={i} style={p.status === 'open' ? { color: 'var(--ink-2)' } : undefined}>
                 <td><span className="chip" style={{ ['--c' as string]: distroColor(p.distro), border: 0, padding: 0, cursor: 'default' }}><i />{name(p.distro)}</span></td>
                 <td>{p.ecosystem || '–'}</td><td>{p.package || <span className="more">not assigned to a package</span>}</td><td>{p.advisory_id || '–'}</td>
-                <td title={p.state_note || undefined}>{statusText(p)}{p.status === 'open' && !p.reported && <span className="more"> · not reported by scanners</span>}</td>
+                <td title={p.state_note || undefined}>
+                  {statusText(p)}{p.status === 'open' && !p.reported && <span className="more"> · not reported by scanners</span>}
+                  {/* On a line of its own, wrapped to the width the status needs, so the column is no wider for it. */}
+                  {lifecycleText(p) && <span className="more upstream" title={p.lifecycle_source ? `Whether upstream still maintains the version this package is built from, according to ${p.lifecycle_source}` : undefined}>{lifecycleText(p)}</span>}
+                </td>
                 <td className="num" title={p.status === 'fixed' && p.days == null ? 'This feed gives no real date for the fix' : undefined}>{daysText(p)}</td>
               </tr>
             ))}

@@ -56,7 +56,8 @@ spec:
 # dates of Debian fixes that have no advisory, then rebuild the derived tables.
 # For Debian these hosts must be reachable: deb.debian.org,
 # security-tracker.debian.org, salsa.debian.org, snapshot.debian.org and
-# metadata.ftp-master.debian.org.
+# metadata.ftp-master.debian.org. For Chainguard's version lifecycle, in this
+# job and the sync below: endoflife.date.
 apiVersion: batch/v1
 kind: CronJob
 metadata:

@@ -19,7 +19,11 @@
 // are marked, and every reading can be made without them.
 package facts
 
-import "strings"
+import (
+	"strings"
+
+	"vulnviz/internal/lifecycle"
+)
 
 // OpenStates are the statuses a distribution gives a CVE it has not fixed,
 // least settled first. A CVE open in several releases or packages is shown
@@ -75,6 +79,27 @@ func StateRank(name string) int {
 	return 0
 }
 
+// An unfixed package also carries the lifecycle of the version it is built
+// from, where the distribution has a source for it (see internal/lifecycle):
+// "current" while upstream still maintains the version, "eol" once it has
+// ended it, and empty when that is not known. LifecycleRankSQL orders them for
+// the roll-up of a CVE's packages: current first, then not known, then end of
+// life, so that one package in a maintained version is enough for the CVE to
+// count as being in one.
+const LifecycleRankSQL = `CASE lifecycle WHEN '` + lifecycle.Current + `' THEN 1 WHEN '` + lifecycle.EOL + `' THEN 3 ELSE 2 END`
+
+// Lifecycle returns the lifecycle a filter value names, and whether it names
+// one. The API spells the lifecycle that is not known "unknown".
+func Lifecycle(name string) (string, bool) {
+	switch name {
+	case lifecycle.EOL, lifecycle.Current:
+		return name, true
+	case "unknown":
+		return "", true
+	}
+	return "", false
+}
+
 // AffectedRowsSQL counts what became of the facts a scanner reports: per
 // distribution, month of CVE publication and severity, how many are fixed and
 // how many still open. %s is the source of the facts. agg_affected stores
@@ -109,6 +134,11 @@ const (
 // fix_time_derived says that the fix date of at least one of the CVE's
 // packages was derived outside the feed (see DerivedSQL), so that the CVE
 // reads differently when derived dates are left out.
+//
+// lifecycle is that of the packages the CVE's status comes from: the unfixed
+// packages with the least settled status. One of them in a version upstream
+// still maintains makes the CVE 'current'; it is 'eol' only when every one of
+// them is in a version upstream has ended.
 var RollupCols = `
 	CASE WHEN bool_or(` + openSeen + `) THEN 'open' WHEN bool_or(status = 'fixed') THEN 'fixed' ELSE 'open' END AS status,
 	bool_or(scanner_visible) AS scanner_visible,
@@ -131,16 +161,19 @@ var RollupCols = `
 	min(fix_time) AS first_fix_time,
 	min(days) FILTER (WHERE fix_time IS NOT NULL) AS first_fix_days,
 	(array_agg(advisory_id ORDER BY fix_time, advisory_id) FILTER (WHERE fix_time IS NOT NULL))[1] AS first_fix_advisory,
-	bool_or(fix_time_derived) AS fix_time_derived`
+	bool_or(fix_time_derived) AS fix_time_derived,
+	CASE WHEN bool_or(` + openSeen + `) OR NOT bool_or(status = 'fixed')
+	     THEN (array_agg(lifecycle ORDER BY ` + openSeen + ` DESC, ` + openAny + ` DESC, ` + StateRankSQL + `, ` + LifecycleRankSQL + `))[1]
+	     ELSE '' END AS lifecycle`
 
 // CVECols are fact_cve's columns in order: distro and cve_id, then RollupCols.
 const CVECols = `distro, cve_id, status, scanner_visible, advisory_id, kind, cve_published, fix_time, days,
 	severity, severity_source, cvss_score, state, state_note, packages, open_packages,
-	first_fix_time, first_fix_days, first_fix_advisory, fix_time_derived`
+	first_fix_time, first_fix_days, first_fix_advisory, fix_time_derived, lifecycle`
 
 // PkgCols are fact_cve_pkg's columns in order.
 const PkgCols = `distro, cve_id, ecosystem, package, status, scanner_visible, advisory_id, kind, cve_published, fix_time, days,
-	severity, severity_source, cvss_score, state, state_note, fix_time_derived`
+	severity, severity_source, cvss_score, state, state_note, fix_time_derived, lifecycle`
 
 // PublishedPkgSQL is fact_cve_pkg as it reads when only the fix dates a
 // distribution publishes itself count: a fix whose date was derived is still
@@ -148,5 +181,5 @@ const PkgCols = `distro, cve_id, ecosystem, package, status, scanner_visible, ad
 const PublishedPkgSQL = `(SELECT distro, cve_id, ecosystem, package, status, scanner_visible, advisory_id, kind, cve_published,
 	CASE WHEN fix_time_derived THEN NULL ELSE fix_time END AS fix_time,
 	CASE WHEN fix_time_derived THEN NULL ELSE days END AS days,
-	severity, severity_source, cvss_score, state, state_note, false AS fix_time_derived
+	severity, severity_source, cvss_score, state, state_note, false AS fix_time_derived, lifecycle
 	FROM fact_cve_pkg)`

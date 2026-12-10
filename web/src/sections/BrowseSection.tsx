@@ -2,10 +2,11 @@ import { Fragment, InputHTMLAttributes, useEffect, useRef, useState } from 'reac
 import { CVEDetail, DistroInfo, RecordPage, RecordRow, useGet } from '../api'
 import { Filters, apiParams } from '../filters'
 import { Browse, SortKey, isDefaultBrowse } from '../browse'
-import { distroColor, openStateKey, openStateLabel, openStates, severities, severityLabel } from '../palette'
+import { Lifecycle, distroColor, lifecycleLabel, lifecycles, openStateKey, openStateLabel, openStates, severities, severityLabel } from '../palette'
 import { date, days, int, monthLabel } from '../format'
 import { Section } from './Section'
 import { CveCard } from './CveCard'
+import { hasLifecycle } from './OpenStatusChart'
 
 const PAGE = 50
 
@@ -31,6 +32,9 @@ function CveDetailRow({ id, distros }: { id: string; distros: DistroInfo[] }) {
   return <CveCard detail={data} distros={distros} embedded />
 }
 
+// How a version lifecycle reads inside a sentence or a table cell.
+const lifecycleWords: Record<Lifecycle, string> = { current: 'current version', eol: 'version EOL', unknown: 'version not known' }
+
 const rowKey = (r: RecordRow) => [r.distro, r.cve_id, r.severity, r.ecosystem ?? '', r.package ?? ''].join('|')
 
 /**
@@ -54,6 +58,9 @@ export function BrowseSection({ f, distros, selected, b, set, reset, solo }: {
   const sort: SortKey = open && b.sort === 'fixed' ? 'days' : b.sort
   const undated = fixed && b.undated
   const rangeBad = !undated && b.min !== '' && b.max !== '' && Number(b.min) >= Number(b.max)
+  // Whether upstream still maintains an open package's version is only known for some distributions.
+  const canSplit = open && distros.some(d => (distro ? d.id === distro : selected.includes(d.id)) && hasLifecycle(d))
+  const lifecycle = canSplit ? b.lifecycle : ''
   // Timed fixes are placed in the date range by the page's month basis and CVE scope, not by this list.
   const anyDate = !timed && b.anyDate
 
@@ -76,6 +83,7 @@ export function BrowseSection({ f, distros, selected, b, set, reset, solo }: {
     max_days: undated ? undefined : b.max || undefined,
     undated: undated ? 'true' : undefined,
     state: open && b.state ? b.state : undefined,
+    lifecycle: lifecycle || undefined,
     package: b.pkg || undefined,
     q: b.q.trim() || undefined,
     sort, order: b.dir,
@@ -93,7 +101,7 @@ export function BrowseSection({ f, distros, selected, b, set, reset, solo }: {
   const sortBy = (k: SortKey) => set(b.sort === k ? { dir: b.dir === 'desc' ? 'asc' : 'desc' } : { sort: k, dir: 'desc' })
   const setStatus = (status: Browse['status']) => {
     // A status filter and the undated filter each belong to one kind of list and do not carry over.
-    if (status !== b.status) set({ status, undated: false, state: '', sort: status === 'open' && b.sort === 'fixed' ? 'days' : b.sort })
+    if (status !== b.status) set({ status, undated: false, state: '', lifecycle: '', sort: status === 'open' && b.sort === 'fixed' ? 'days' : b.sort })
   }
   // The statuses a scanner does not report are only in the list when it includes them.
   const setState = (state: string) => set({ state, ...(state === 'unanalysed' || state === 'undetermined' ? { unreported: true } : {}) })
@@ -129,6 +137,7 @@ export function BrowseSection({ f, distros, selected, b, set, reset, solo }: {
   else if (b.min !== '') scope.push(`${b.min} days or more ${span}`)
   else if (b.max !== '') scope.push((timed || fixed) && Number(b.max) === 0 ? 'fixed before the CVE was published' : `under ${b.max} days ${span}`)
   if (open && b.state) scope.push(`status: ${openStateLabel[b.state].toLowerCase()}`)
+  if (lifecycle) scope.push(lifecycleWords[lifecycle as Lifecycle])
   if (b.pkg) scope.push(`package ${b.pkg}`)
   if (b.q.trim()) scope.push(`matching “${b.q.trim()}”`)
   if (timed && f.basis === 'fix_month') {
@@ -142,7 +151,7 @@ export function BrowseSection({ f, distros, selected, b, set, reset, solo }: {
     ? `The fixes time to fix is measured on: the ones with a real fix date. ${byPackage ? 'A package is listed once per release.' : 'A CVE is listed once, at its first fix in any package or release, and is marked where other packages are still unfixed.'} A fix that shipped before the CVE was published has negative days.`
     : fixed
       ? `${byPackage ? 'A package is listed once per release.' : 'Here a CVE is fixed once every affected package has a fix, and took as long as the slowest.'} A fix whose feed gives no real date is listed without a duration (see “How each feed is read”).`
-      : `Open as of the last refresh; days open run from the CVE’s publication to then. ${byPackage ? '' : 'A CVE is open while any affected package is. '}Status is the reason the distribution itself gives, where it gives one.`
+      : `Open as of the last refresh; days open run from the CVE’s publication to then. ${byPackage ? '' : 'A CVE is open while any affected package is. '}Status is the reason the distribution itself gives, where it gives one.${canSplit ? ` “Version EOL” and “current version” say whether upstream still maintains the version ${byPackage ? 'the package' : 'an unfixed package'} is built from.` : ''}`
 
   const first = b.page * PAGE + 1
   const last = Math.min(total, b.page * PAGE + rows.length)
@@ -192,6 +201,15 @@ export function BrowseSection({ f, distros, selected, b, set, reset, solo }: {
             <select className="select" value={b.state} onChange={e => setState(e.target.value)}>
               <option value="">Any status</option>
               {openStates.map(k => <option key={k} value={k}>{openStateLabel[k]}</option>)}
+            </select>
+          </label>
+        )}
+        {canSplit && (
+          <label title="Whether the upstream project still maintains the version the package is built from, or has ended it">
+            <span className="sr-only">Upstream version lifecycle</span>
+            <select className="select" value={lifecycle} onChange={e => set({ lifecycle: e.target.value })}>
+              <option value="">Any version</option>
+              {lifecycles.map(k => <option key={k} value={k}>{lifecycleLabel[k]}</option>)}
             </select>
           </label>
         )}
@@ -281,8 +299,8 @@ export function BrowseSection({ f, distros, selected, b, set, reset, solo }: {
                       <td>
                         {r.status === 'fixed' ? <span className="more">fixed</span>
                           : r.state
-                            ? <span className="clip" title={r.state_note || undefined}>{openStateLabel[openStateKey(r.state)]}{r.state_note && <span className="more"> · {r.state_note}</span>}</span>
-                            : <span className="more">open</span>}
+                            ? <span className="clip" title={r.state_note || undefined}>{openStateLabel[openStateKey(r.state)]}{r.lifecycle && <span className="more"> · {lifecycleWords[r.lifecycle as Lifecycle]}</span>}{r.state_note && <span className="more"> · {r.state_note}</span>}</span>
+                            : <span className="more">open{r.lifecycle && ` · ${lifecycleWords[r.lifecycle as Lifecycle]}`}</span>}
                       </td>
                     )}
                     <td>{r.advisory_id || <span className="more">–</span>}</td>

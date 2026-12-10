@@ -56,6 +56,7 @@ func TestParseRecordParams(t *testing.T) {
 		"?order=up", "?limit=0", "?limit=5000", "?offset=-1", "?q=" + strings.Repeat("a", 201),
 		"?state=no-dsa", "?status=fixed&state=ignored", "?status=open&state=fixed", "?undated=true", "?status=timed&undated=true",
 		"?any_date=true", "?status=timed&any_date=true", "?package=" + strings.Repeat("a", 201),
+		"?lifecycle=eol", "?status=fixed&lifecycle=current", "?status=open&lifecycle=maintained",
 	} {
 		if _, err := parseRecordParams(httptest.NewRequest("GET", "/x"+bad, nil)); err == nil {
 			t.Errorf("expected error for %s", bad)
@@ -74,6 +75,31 @@ func TestRecordState(t *testing.T) {
 	rp, err := parseRecordParams(httptest.NewRequest("GET", "/x?status=open&state=postponed", nil))
 	if err != nil || rp.State != 9 {
 		t.Fatalf("state filter: %+v %v", rp, err)
+	}
+}
+
+func TestRecordLifecycle(t *testing.T) {
+	// The API spells "not known" as unknown; it is stored as the empty string.
+	for name, want := range map[string]string{"eol": "eol", "current": "current", "unknown": ""} {
+		rp, err := parseRecordParams(httptest.NewRequest("GET", "/x?status=open&lifecycle="+name, nil))
+		if err != nil || !rp.ByLifecycle || rp.Lifecycle != want {
+			t.Errorf("lifecycle=%s: %+v %v", name, rp, err)
+		}
+	}
+	// Without the parameter nothing is filtered, the unknown ones included.
+	rp, err := parseRecordParams(httptest.NewRequest("GET", "/x?status=open", nil))
+	if err != nil || rp.ByLifecycle {
+		t.Fatalf("no lifecycle filter: %+v %v", rp, err)
+	}
+	p, err := parseParams(httptest.NewRequest("GET", "/x?distros=chainguard&unit=package", nil))
+	if err != nil {
+		t.Fatal(err)
+	}
+	rp, _ = parseRecordParams(httptest.NewRequest("GET", "/x?status=open&lifecycle=unknown&state=pending-upstream", nil))
+	b := &argBuilder{}
+	core := recordCore(p, rp, b)
+	if !strings.Contains(core, "lifecycle = $") || b.args[len(b.args)-1] != "" {
+		t.Errorf("unknown lifecycle should match the empty value: %s %v", core, b.args)
 	}
 }
 
@@ -306,7 +332,8 @@ func TestRecordQueriesBindEveryArg(t *testing.T) {
 			case "fixed":
 				extras = append(extras, "&undated=true", "&undated=true&q=ssl&sort=fixed", "&any_date=true", "&reported=true&month=2025-03")
 			case "open":
-				extras = append(extras, "&state=no-dsa", "&state=none&min_days=90&any_date=true", "&state=unanalysed&q=ssl&ecosystem=Debian:13", "&reported=true&month=2025-03")
+				extras = append(extras, "&state=no-dsa", "&state=none&min_days=90&any_date=true", "&state=unanalysed&q=ssl&ecosystem=Debian:13", "&reported=true&month=2025-03",
+					"&lifecycle=eol", "&lifecycle=unknown&state=no-fix-planned&any_date=true&reported=true", "&lifecycle=current&ecosystem=Debian:13&q=ssl")
 			default:
 				extras = append(extras, "&any_date=true", "&reported=true&month=2025-03")
 			}

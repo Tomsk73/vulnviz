@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 
 export interface DistroInfo {
   id: string; name: string; homepage: string | null; notes: string | null
-  rules: { fix_time_basis?: string; trusted_kinds?: string[]; max_id_year_gap?: number; ecosystem_prefix?: string; fix_dates?: string; fix_time_source?: string; open_list_source?: string; released_only?: boolean }
+  rules: { fix_time_basis?: string; trusted_kinds?: string[]; max_id_year_gap?: number; ecosystem_prefix?: string; fix_dates?: string; fix_time_source?: string; open_list_source?: string; lifecycle_source?: string; released_only?: boolean }
   advisories: number
   /** A CVE is fixed once every package a scanner reports is fixed, and open until then; unreported ones are open but no scanner reports them. */
   fixed_cves: number; open_cves: number; unreported_cves: number
@@ -18,7 +18,7 @@ export interface MTTRPoint { distro: string; month?: string; severity: string; n
 /** min_days (inclusive) and max_days (exclusive) are the bucket's range for the record browser; null is unbounded. */
 export interface Bucket { distro: string; bucket: string; order: number; n: number; min_days: number | null; max_days: number | null }
 /** state is the tracker's status ('' when it gives none; see openStates in palette.ts); reported is false for statuses a scanner does not report. */
-export interface OpenRow { distro: string; severity: string; age: string; order: number; state: string; reported: boolean; n: number; min_days: number | null; max_days: number | null }
+export interface OpenRow { distro: string; severity: string; age: string; order: number; state: string; lifecycle: string; reported: boolean; n: number; min_days: number | null; max_days: number | null }
 /**
  * One release or package of a distribution. affected, fixed and open count what a scanner reports
  * for the CVEs published in the date range; fixes, before_publication, median and p90 are time to
@@ -39,6 +39,7 @@ export interface RecordRow {
   fix_time: string | null        // null when open, or when the fix carries no date
   days: number | null            // publication to fix, or to the last refresh when open; null for a fix with no date
   advisory_id: string; state?: string; state_note?: string; reported: boolean
+  lifecycle?: string             // open, where it is known: 'eol' or 'current' (see palette lifecycles)
   ecosystem?: string; package?: string          // package mode
   packages: number; package_names: string[] | null   // CVE mode: distinct package names (fixed ones of a timed fix, unfixed ones when open), and the first few
 }
@@ -49,6 +50,8 @@ export interface Ecosystem { ecosystem: string; packages: number }
 export interface CVEPackage {
   distro: string; ecosystem: string; package: string; status: 'fixed' | 'open'; advisory_id: string
   fix_time: string | null; fix_time_derived?: boolean; days: number | null; state?: string; state_note?: string; reported: boolean
+  /** Open, where it is known: whether upstream still maintains the package's version, which upstream release that is, when it ended, and who says so. */
+  lifecycle?: string; upstream?: string; upstream_eol_from?: string; lifecycle_source?: string
 }
 export interface CVEDetail {
   id: string; state: string; published: string | null; title: string | null; description: string | null

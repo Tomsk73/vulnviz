@@ -2,13 +2,14 @@ import { useMemo } from 'react'
 import { DistroInfo, OpenRow, useGet } from '../api'
 import { Filters, apiParams, unitNoun } from '../filters'
 import { Browse, Drill, bucketRange } from '../browse'
-import { distroColor, openStateKey, openStateLabel, openStates, severities, severityColor, severityLabel } from '../palette'
+import { lifecycleKey, lifecycleLabel, openStateKey, openStateLabel, openStates, severities, severityColor, severityLabel } from '../palette'
 import { int } from '../format'
 import { Section } from './Section'
 import { HBars } from '../charts/HBars'
 import { Legend } from '../charts/Legend'
 import { DataTable } from '../charts/DataTable'
 import { isMatched } from './Derived'
+import { LifecycleNote, OpenStatusChart, hasLifecycle } from './OpenStatusChart'
 
 // The backlog is everything open today: whenever the CVE was published, and
 // including what a scanner does not report. Its lists are opened the same way.
@@ -33,19 +34,21 @@ export function DistroBacklogSection({ f, d, onDrill }: { f: Filters; d: DistroI
   // Nor has a list a tracker matched by version: its one status is the tracker's, not the distribution's.
   const matched = isMatched(d)
   const saysWhy = !matched && rows.some(r => r.state !== '')
-  const byState = { key: d.id, label: d.name, color: distroColor(d.id), values: states.map(k => rows.filter(r => openStateKey(r.state) === k).reduce((x, r) => x + r.n, 0)) }
   const unreported = states.filter(k => rows.some(r => openStateKey(r.state) === k && !r.reported)).map(k => openStateLabel[k].toLowerCase())
   const unreportedCount = rows.filter(r => !r.reported).reduce((s, r) => s + r.n, 0)
   const total = rows.reduce((s, r) => s + r.n, 0)
   const byCve = f.unit === 'cve'
   const what = byCve ? 'CVEs' : 'packages'
-  const tableRows = rows.map(r => ({ severity: severityLabel[r.severity], age: r.age, state: r.state ? openStateLabel[r.state] : '–', reported: r.reported ? 'yes' : 'no', n: r.n }))
+  // Where the feed's packages can be placed in an upstream release cycle, each row also says whether that version is still maintained.
+  const split = hasLifecycle(d)
+  const tableRows = rows.map(r => ({ severity: severityLabel[r.severity], age: r.age, state: r.state ? openStateLabel[r.state] : '–', version: lifecycleLabel[lifecycleKey(r.lifecycle)],
+    reported: r.reported ? 'yes' : 'no', n: r.n }))
 
   return (
     <Section id="backlog" title={`Open right now: ${byCve ? 'CVEs' : 'affected packages'} with no fix`}
       lede={`Everything ${d.name} lists as affected with no fixed version as of the last refresh, whenever the CVE was published: the date range above does not apply here. ${byCve ? 'A CVE is open while any of its affected packages is.' : 'A package counts once per release.'} Age is counted from the CVE's publication.`}
       table={<DataTable caption={`Open ${what}`} rows={tableRows} columns={[{ key: 'severity', label: 'Severity' }, { key: 'age', label: 'Age' }, { key: 'state', label: 'Status' },
-        { key: 'reported', label: 'Reported by scanners' }, { key: 'n', label: `Open ${what}`, num: true, format: v => int(v as number) }]} />}>
+        ...(split ? [{ key: 'version', label: 'Upstream version' }] : []), { key: 'reported', label: 'Reported by scanners' }, { key: 'n', label: `Open ${what}`, num: true, format: v => int(v as number) }]} />}>
       {error && <p className="error">Could not load the backlog: {error}</p>}
       {total === 0 && !loading
         ? <p className="empty-note">{d.fixed_packages > 0 && d.open_packages === 0 && d.unreported_cves === 0
@@ -68,20 +71,17 @@ export function DistroBacklogSection({ f, d, onDrill }: { f: Filters; d: DistroI
                 <Legend items={bySev.map(g => ({ label: g.label, color: g.color }))} />
               </div>
               <div className={`chart${loading ? ' loading' : ''}`}>
-                <p className="chart-title">Why each one is still open</p>
-                {saysWhy ? (
-                  <>
-                    <p className="chart-sub">
-                      The status {d.name} itself gives.{byCve && ' A CVE open in several packages counts under the least settled status a scanner reports.'} Select a bar to list its CVEs.
-                    </p>
-                    <HBars title={`Open ${what} by status`} categories={states.map(k => openStateLabel[k])} groups={[byState]} mode="grouped" selectHint="Select a bar to list its CVEs"
-                      onSelect={c => onDrill({ ...backlogList, state: states[c] })} />
-                  </>
-                ) : <p className="empty-note">{matched
-                  ? `${d.name} does not say: this list is its security tracker's match on package versions, which nobody has assessed. See the note under the headline figures.`
-                  : `${d.name}'s feed lists what is unfixed without saying why.`}</p>}
+                {saysWhy
+                  ? <OpenStatusChart d={d} rows={rows} byCve={byCve} title="Why each one is still open" onSelect={to => onDrill({ ...backlogList, ...to })} />
+                  : <>
+                      <p className="chart-title">Why each one is still open</p>
+                      <p className="empty-note">{matched
+                        ? `${d.name} does not say: this list is its security tracker's match on package versions, which nobody has assessed. See the note under the headline figures.`
+                        : `${d.name}'s feed lists what is unfixed without saying why.`}</p>
+                    </>}
               </div>
             </div>
+            {split && saysWhy && <LifecycleNote split={[d]} />}
           </>
         )}
     </Section>

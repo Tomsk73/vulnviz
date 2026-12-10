@@ -34,6 +34,23 @@ export const openStateLabel: Record<string, string> = {
 }
 export const openStateKey = (state: string | undefined): string => state || 'none'
 
+/**
+ * Whether upstream still maintains the version an unfixed package is built from, for a
+ * distribution with a lifecycle source (Chainguard, whose package names carry the version
+ * stream). The API sends '' when that is not known, which the filter spells 'unknown'.
+ * Drawn like fixed against open, on the severity ramp's own hue: the darker mark is the
+ * open CVE in a version upstream still maintains, the lighter one sits in a version it has ended.
+ */
+export const lifecycles = ['current', 'eol', 'unknown'] as const
+export type Lifecycle = typeof lifecycles[number]
+export const lifecycleKey = (v: string | undefined): Lifecycle => (v === 'current' || v === 'eol' ? v : 'unknown')
+export const lifecycleLabel: Record<Lifecycle, string> = { current: 'Current version', eol: 'Version EOL', unknown: 'Version not known' }
+export const lifecycleSeries: { key: Lifecycle; label: string; color: string }[] = [
+  { key: 'current', label: lifecycleLabel.current, color: 'var(--sev-critical)' },
+  { key: 'eol', label: lifecycleLabel.eol, color: 'var(--sev-low)' },
+  { key: 'unknown', label: lifecycleLabel.unknown, color: 'var(--sev-unknown)' },
+]
+
 /** Fixed against still open, on the severity ramp's own hue: the darker mark is the worse outcome. */
 export const outcomeSeries = [
   { key: 'fixed', label: 'Fixed', color: 'var(--sev-low)' },

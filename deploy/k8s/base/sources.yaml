@@ -24,6 +24,11 @@ distros:
       package carries the status of the advisory's latest event: detected,
       confirmed, waiting for an upstream fix, or fix not planned. Wolfi
       duplicates of each advisory are dropped (ecosystem prefix filter).
+      Chainguard names a package after its version stream (go-1.24), so each
+      unfixed package is also marked by whether upstream still maintains that
+      version or has ended it, from endoflife.date's release cycles. That is
+      the package's own version, not that of anything bundled in it, and
+      about one unfixed package in eight cannot be placed.
     bulk:
       type: osv_zip
       url: https://osv-vulnerabilities.storage.googleapis.com/Chainguard/all.zip
@@ -34,6 +39,9 @@ distros:
     rules:
       fix_time_basis: component_event
       ecosystem_prefix: Chainguard
+    lifecycle:
+      type: endoflife_date
+      url: https://endoflife.date/api/v1/products/full
 
   - id: echo
     name: Echo

@@ -10,7 +10,7 @@ export function DistroSummary({ f, d, onDrill, derived }: { f: Filters; d: Distr
   const params = apiParams(f, [d.id])
   const summary = useGet<{ rows: MTTRPoint[] }>('/api/v1/mttr/summary', params)
   const affected = useGet<{ rows: MonthlyOutcome[] }>('/api/v1/affected/monthly', params)
-  const backlog = useGet<{ rows: OpenRow[] }>('/api/v1/backlog', { distros: params.distros, severity: params.severity, ecosystem: params.ecosystem, unit: params.unit })
+  const backlog = useGet<{ rows: OpenRow[] }>('/api/v1/backlog', { distros: params.distros, severity: params.severity, ecosystem: params.ecosystem, unit: params.unit, kev: params.kev })
 
   const want = f.severity === 'all' ? 'all' : f.severity
   const r = summary.data?.rows.find(x => x.distro === d.id && x.severity === want)

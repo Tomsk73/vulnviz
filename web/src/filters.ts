@@ -15,6 +15,7 @@ export interface Filters {
   ecosystem: string        // '' = every release; '<distro>|<ecosystem>' otherwise
   scope: 'recent' | 'all'  // time to fix: recent = only CVEs published inside the range
   derived: boolean         // include the fix times vulnviz derives where a feed publishes none
+  kev: boolean             // only the CVEs in CISA's Known Exploited Vulnerabilities catalog
 }
 
 export const presets = [
@@ -37,6 +38,7 @@ function read(): Filters {
     ecosystem: q.get('ecosystem') ?? '',
     scope: q.get('scope') === 'all' ? 'all' : 'recent',
     derived: q.get('derived') !== '0',
+    kev: q.get('kev') === '1',
   }
 }
 
@@ -53,7 +55,7 @@ export function useFilters(): [Filters, (patch: Partial<Filters>) => void] {
       const next = { ...prev, ...patch }
       // Keep parameters this hook does not own (the record browser's state).
       const q = new URLSearchParams(location.search)
-      for (const k of ['from', 'to', 'distros', 'severity', 'unit', 'basis', 'ecosystem', 'scope', 'derived']) q.delete(k)
+      for (const k of ['from', 'to', 'distros', 'severity', 'unit', 'basis', 'ecosystem', 'scope', 'derived', 'kev']) q.delete(k)
       q.set('from', next.from); q.set('to', next.to)
       if (next.distros.length) q.set('distros', next.distros.join(','))
       if (next.severity !== 'all') q.set('severity', next.severity)
@@ -62,6 +64,7 @@ export function useFilters(): [Filters, (patch: Partial<Filters>) => void] {
       if (next.ecosystem) q.set('ecosystem', next.ecosystem)
       if (next.scope !== 'recent') q.set('scope', next.scope)
       if (!next.derived) q.set('derived', '0')
+      if (next.kev) q.set('kev', '1')
       history.replaceState(null, '', `?${q}`)
       return next
     })
@@ -81,6 +84,7 @@ export function apiParams(f: Filters, enabledDistros: string[]): Record<string, 
     ecosystem: eco || undefined,
     scope: f.scope,
     derived: f.derived ? undefined : 'false',
+    kev: f.kev ? 'true' : undefined,
   }
 }
 

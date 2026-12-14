@@ -19,7 +19,7 @@ const backlogList: Partial<Browse> = { status: 'open', anyDate: true, unreported
 
 export function BacklogSection({ f, distros, selected, onDrill }: { f: Filters; distros: DistroInfo[]; selected: string[]; onDrill: Drill }) {
   const p = apiParams(f, selected)
-  const params = { distros: p.distros, severity: p.severity, ecosystem: p.ecosystem, unit: p.unit }
+  const params = { distros: p.distros, severity: p.severity, ecosystem: p.ecosystem, unit: p.unit, kev: p.kev }
   const { data, loading, error } = useGet<{ rows: OpenRow[] }>('/api/v1/backlog', params)
   const rows = data?.rows ?? []
   // A feed that only lists what has been fixed has no open state to show.

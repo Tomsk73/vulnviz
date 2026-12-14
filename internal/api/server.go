@@ -69,6 +69,23 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/v1/affected/monthly", s.analytics(func(ctx context.Context, p params) (any, error) { return s.affectedMonthly(ctx, p) }))
 	mux.HandleFunc("GET /api/v1/backlog", s.analytics(func(ctx context.Context, p params) (any, error) { return s.backlog(ctx, p) }))
 	mux.HandleFunc("GET /api/v1/cves/monthly", s.analytics(func(ctx context.Context, p params) (any, error) { return s.cvesMonthly(ctx, p) }))
+	// How each distribution stands on the CVEs in CISA's catalog of Known
+	// Exploited Vulnerabilities, and which edition of the catalog is loaded.
+	mux.HandleFunc("GET /api/v1/kev", s.cachedJSON(func(ctx context.Context, r *http.Request) (any, error) {
+		p, err := parseParams(r)
+		if err != nil {
+			return nil, badRequest(err.Error())
+		}
+		catalog, err := s.kevCatalog(ctx)
+		if err != nil {
+			return nil, err
+		}
+		rows, err := s.kevSummary(ctx, p)
+		if err != nil {
+			return nil, err
+		}
+		return map[string]any{"catalog": catalog, "rows": rows}, nil
+	}))
 	mux.HandleFunc("GET /api/v1/records", s.cachedJSON(func(ctx context.Context, r *http.Request) (any, error) {
 		p, err := parseParams(r)
 		if err != nil {
@@ -94,6 +111,15 @@ func (s *Server) Handler() http.Handler {
 		}
 		return s.breakdown(ctx, p, bp)
 	}))
+	// A comparison report: its content for the page to preview, and the same as a PDF.
+	mux.HandleFunc("GET /api/v1/report", s.json(func(ctx context.Context, r *http.Request) (any, error) {
+		rp, err := parseReportParams(r)
+		if err != nil {
+			return nil, badRequest(err.Error())
+		}
+		return s.reportCached(ctx, rp)
+	}))
+	mux.HandleFunc("GET /api/v1/report.pdf", s.reportPDF)
 	mux.HandleFunc("GET /api/v1/cve/{id}", s.cachedJSON(func(ctx context.Context, r *http.Request) (any, error) {
 		id := strings.ToUpper(strings.TrimSpace(r.PathValue("id")))
 		d, err := s.cveDetail(ctx, id)
@@ -146,6 +172,7 @@ func (s *Server) analytics(fn func(ctx context.Context, p params) (any, error)) 
 			"params": map[string]any{
 				"distros": p.Distros, "from": p.From.Format("2006-01"), "to": p.To.AddDate(0, -1, 0).Format("2006-01"),
 				"severity": p.Severities, "unit": p.Unit, "basis": p.Basis, "scope": map[bool]string{true: "recent", false: "all"}[p.Recent], "ecosystem": p.Ecosystem, "derived": p.Derived,
+				"kev": p.KEV,
 			},
 		}, nil
 	})

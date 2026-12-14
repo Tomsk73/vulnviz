@@ -1,11 +1,12 @@
 import { Fragment, InputHTMLAttributes, useEffect, useRef, useState } from 'react'
 import { CVEDetail, DistroInfo, RecordPage, RecordRow, useGet } from '../api'
 import { Filters, apiParams } from '../filters'
-import { Browse, SortKey, isDefaultBrowse } from '../browse'
+import { Browse, SortKey, isDefaultBrowse, kevWhenFits, kevWhenLabel } from '../browse'
 import { Lifecycle, distroColor, lifecycleLabel, lifecycles, openStateKey, openStateLabel, openStates, severities, severityLabel } from '../palette'
 import { date, days, int, monthLabel } from '../format'
 import { Section } from './Section'
 import { CveCard } from './CveCard'
+import { KevMark } from './Kev'
 import { hasLifecycle } from './OpenStatusChart'
 
 const PAGE = 50
@@ -63,6 +64,10 @@ export function BrowseSection({ f, distros, selected, b, set, reset, solo }: {
   const lifecycle = canSplit ? b.lifecycle : ''
   // Timed fixes are placed in the date range by the page's month basis and CVE scope, not by this list.
   const anyDate = !timed && b.anyDate
+  // A list opened from the known exploited figures holds those CVEs alone, whether or not the page does;
+  // a division by CISA's dates belongs to one kind of list.
+  const kevWhen = kevWhenFits(b.kevWhen, b.status) ? b.kevWhen : ''
+  const kev = f.kev || b.kev || kevWhen !== ''
 
   const params: Record<string, string | undefined> = {
     status: b.status,
@@ -84,6 +89,8 @@ export function BrowseSection({ f, distros, selected, b, set, reset, solo }: {
     undated: undated ? 'true' : undefined,
     state: open && b.state ? b.state : undefined,
     lifecycle: lifecycle || undefined,
+    kev: kev ? 'true' : undefined,
+    kev_when: kevWhen || undefined,
     package: b.pkg || undefined,
     q: b.q.trim() || undefined,
     sort, order: b.dir,
@@ -101,7 +108,7 @@ export function BrowseSection({ f, distros, selected, b, set, reset, solo }: {
   const sortBy = (k: SortKey) => set(b.sort === k ? { dir: b.dir === 'desc' ? 'asc' : 'desc' } : { sort: k, dir: 'desc' })
   const setStatus = (status: Browse['status']) => {
     // A status filter and the undated filter each belong to one kind of list and do not carry over.
-    if (status !== b.status) set({ status, undated: false, state: '', lifecycle: '', sort: status === 'open' && b.sort === 'fixed' ? 'days' : b.sort })
+    if (status !== b.status) set({ status, undated: false, state: '', lifecycle: '', kevWhen: '', sort: status === 'open' && b.sort === 'fixed' ? 'days' : b.sort })
   }
   // The statuses a scanner does not report are only in the list when it includes them.
   const setState = (state: string) => set({ state, ...(state === 'unanalysed' || state === 'undetermined' ? { unreported: true } : {}) })
@@ -138,6 +145,7 @@ export function BrowseSection({ f, distros, selected, b, set, reset, solo }: {
   else if (b.max !== '') scope.push((timed || fixed) && Number(b.max) === 0 ? 'fixed before the CVE was published' : `under ${b.max} days ${span}`)
   if (open && b.state) scope.push(`status: ${openStateLabel[b.state].toLowerCase()}`)
   if (lifecycle) scope.push(lifecycleWords[lifecycle as Lifecycle])
+  if (kev) scope.push(kevWhen ? `known exploited, ${kevWhenLabel[kevWhen]}` : 'known exploited')
   if (b.pkg) scope.push(`package ${b.pkg}`)
   if (b.q.trim()) scope.push(`matching “${b.q.trim()}”`)
   if (timed && f.basis === 'fix_month') {
@@ -228,6 +236,15 @@ export function BrowseSection({ f, distros, selected, b, set, reset, solo }: {
             Include what scanners do not report
           </label>
         )}
+        <label className="check" title={f.kev ? 'Set by the CVE filter at the top of the page' : 'Only CVEs in CISA’s Known Exploited Vulnerabilities catalog'}>
+          <input type="checkbox" checked={kev} disabled={f.kev} onChange={e => set({ kev: e.target.checked, kevWhen: '' })} />
+          Known exploited only
+        </label>
+        {kevWhen && (
+          <button type="button" className="tag" onClick={() => set({ kev: true, kevWhen: '' })} title="Remove this filter">
+            {kevWhenLabel[kevWhen][0].toUpperCase() + kevWhenLabel[kevWhen].slice(1)}<span aria-hidden>×</span>
+          </button>
+        )}
         {b.month && (
           <button type="button" className="tag" onClick={() => set({ month: '' })} title="Remove this filter">
             {timed && f.basis === 'fix_month' ? 'Fixed' : 'CVE published'} in {monthLabel(b.month)}<span aria-hidden>×</span>
@@ -275,7 +292,7 @@ export function BrowseSection({ f, distros, selected, b, set, reset, solo }: {
                 <Fragment key={k}>
                   <tr className={expanded ? 'expanded' : undefined}>
                     {!solo && <td><span className="dname" style={{ ['--c' as string]: distroColor(r.distro) }}><i />{name(r.distro)}</span></td>}
-                    <td><button type="button" className="link" aria-expanded={expanded} onClick={() => setOpenKey(expanded ? null : k)} title="Show this CVE across every distribution">{r.cve_id}</button></td>
+                    <td><button type="button" className="link" aria-expanded={expanded} onClick={() => setOpenKey(expanded ? null : k)} title="Show this CVE across every distribution">{r.cve_id}</button>{r.kev && <KevMark />}</td>
                     <td><span className={`sev ${r.severity}`}>{severityLabel[r.severity] ?? r.severity}{r.cvss_score != null ? ` ${r.cvss_score}` : ''}</span></td>
                     <td>{date(r.cve_published)}</td>
                     {!open && (

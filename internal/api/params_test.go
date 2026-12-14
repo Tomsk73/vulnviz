@@ -53,4 +53,16 @@ func TestParseParams(t *testing.T) {
 	if _, err = parseParams(httptest.NewRequest("GET", "/x?derived=maybe", nil)); err == nil {
 		t.Error("expected error for derived=maybe")
 	}
+	// Every CVE counts unless only the known exploited ones are asked for.
+	if p.KEV {
+		t.Fatalf("known exploited CVEs alone should not be the default: %+v", p)
+	}
+	for v, want := range map[string]bool{"true": true, "1": true, "false": false, "0": false} {
+		if p, err = parseParams(httptest.NewRequest("GET", "/x?kev="+v, nil)); err != nil || p.KEV != want {
+			t.Fatalf("kev=%s: %+v %v", v, p, err)
+		}
+	}
+	if _, err = parseParams(httptest.NewRequest("GET", "/x?kev=cisa", nil)); err == nil {
+		t.Error("expected error for kev=cisa")
+	}
 }

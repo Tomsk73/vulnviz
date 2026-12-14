@@ -12,6 +12,7 @@ import { DistributionSection } from '../sections/DistributionSection'
 import { FixesSection } from '../sections/FixesSection'
 import { OutcomeSection } from '../sections/OutcomeSection'
 import { DistroBacklogSection } from '../sections/DistroBacklogSection'
+import { KevNotice, KevSection } from '../sections/Kev'
 import { BreakdownSection } from '../sections/BreakdownSection'
 import { BrowseSection } from '../sections/BrowseSection'
 import { FeedNote, StatusLine } from '../sections/NotesSection'
@@ -48,6 +49,7 @@ export function DistroPage({ id, f, update, distros }: { id: string; f: Filters;
         </p>
       </header>
       <FilterBar f={pf} update={update} distros={distros} only={d} />
+      <KevNotice f={pf} update={update} />
       {derives && <DerivedToggle f={pf} update={update} />}
       <DistroSummary f={pf} d={d} onDrill={drill} derived={derives && pf.derived} />
       {derives && pf.derived && <DerivedNote derived={[d]} />}
@@ -58,6 +60,7 @@ export function DistroPage({ id, f, update, distros }: { id: string; f: Filters;
       <FixesSection f={pf} distros={distros} selected={selected} onDrill={drill} solo />
       <OutcomeSection f={pf} distros={distros} selected={selected} onDrill={drill} solo />
       <DistroBacklogSection f={pf} d={d} onDrill={drill} />
+      <KevSection f={pf} update={update} distros={distros} selected={selected} onDrill={drill} solo />
       <BreakdownSection f={pf} d={d} by="release" onDrill={drill} update={update} />
       <BreakdownSection f={pf} d={d} by="package" onDrill={drill} update={update} />
       <BrowseSection f={pf} distros={distros} selected={selected} b={b} set={set} reset={() => replace({})} solo />

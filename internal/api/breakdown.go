@@ -135,6 +135,9 @@ func breakdownQuery(p params, by string) (string, []any) {
 	}
 	// CVEs a tracker has not assigned to a package belong to no release either.
 	where := []string{"distro = " + b.add(p.Distros[0]), "package <> ''"}
+	if p.KEV {
+		where = append(where, kevOnly)
+	}
 	if p.Ecosystem != "" {
 		clause, arg := ecosystemClause("ecosystem", p.Ecosystem)
 		where = append(where, fmt.Sprintf(clause, b.add(arg)))
@@ -216,7 +219,7 @@ const maxBreakdowns = 64
 // for, and however many of those requests arrive while it is being computed.
 func (s *Server) breakdownRows(ctx context.Context, p params, by string) ([]BreakdownRow, error) {
 	stamp := s.dataStamp(ctx)
-	id := fmt.Sprintf("%s|%s|%s|%d|%d|%v|%s|%s|%v|%v", p.Distros[0], by, p.Unit, p.From.Unix(), p.To.Unix(), p.Severities, p.Ecosystem, p.Basis, p.Recent, p.Derived)
+	id := fmt.Sprintf("%s|%s|%s|%d|%d|%v|%s|%s|%v|%v|%v", p.Distros[0], by, p.Unit, p.From.Unix(), p.To.Unix(), p.Severities, p.Ecosystem, p.Basis, p.Recent, p.Derived, p.KEV)
 	s.breakdowns.Lock()
 	if s.breakdowns.items == nil || len(s.breakdowns.items) > maxBreakdowns {
 		s.breakdowns.items = map[string]*breakdownEntry{}

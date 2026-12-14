@@ -57,7 +57,8 @@ spec:
 # For Debian these hosts must be reachable: deb.debian.org,
 # security-tracker.debian.org, salsa.debian.org, snapshot.debian.org and
 # metadata.ftp-master.debian.org. For Chainguard's version lifecycle, in this
-# job and the sync below: endoflife.date.
+# job and the sync below: endoflife.date. For CISA's catalog of known exploited
+# vulnerabilities, which this job reloads after the CVE list: www.cisa.gov.
 apiVersion: batch/v1
 kind: CronJob
 metadata:

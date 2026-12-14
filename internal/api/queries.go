@@ -45,6 +45,9 @@ func (n narrow) where(p params, b *argBuilder) (where []string, packages bool) {
 	case n.cveLike != "":
 		where = append(where, "cve_id LIKE "+b.add(n.cveLike))
 	}
+	if p.KEV {
+		where = append(where, kevOnly)
+	}
 	if p.Ecosystem != "" {
 		clause, arg := ecosystemClause("ecosystem", p.Ecosystem)
 		where = append(where, fmt.Sprintf(clause, b.add(arg)))
@@ -239,9 +242,10 @@ type MonthlyOutcome struct {
 
 // affectedSource returns a subquery of facts.AffectedRowsSQL rows for the
 // CVEs published in the date range. Without a release filter they are read
-// from the stored roll-up; with one they are counted from the facts.
+// from the stored roll-up; with one, or for the known exploited CVEs alone,
+// they are counted from the facts.
 func affectedSource(p params, b *argBuilder) string {
-	if p.Ecosystem != "" {
+	if p.Ecosystem != "" || p.KEV {
 		return "(" + fmt.Sprintf(facts.AffectedRowsSQL, unitSource(p, narrow{}, true, b)) + ")"
 	}
 	where := []string{"unit = " + b.add(p.Unit), "month >= " + b.add(p.From), "month < " + b.add(p.To)}
@@ -488,7 +492,14 @@ type CVEMonth struct {
 }
 
 func (s *Server) cvesMonthly(ctx context.Context, p params) ([]CVEMonth, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT to_char(month,'YYYY-MM'), severity, cves FROM agg_cves_monthly WHERE month >= $1 AND month < $2 ORDER BY 1,2`, p.From, p.To)
+	q := `SELECT to_char(month,'YYYY-MM'), severity, cves FROM agg_cves_monthly WHERE month >= $1 AND month < $2 ORDER BY 1,2`
+	if p.KEV {
+		// The stored roll-up covers every CVE; the catalog is small enough to count as asked.
+		q = `SELECT to_char(date_trunc('month', published), 'YYYY-MM'), COALESCE(severity, 'all'), count(*)
+		     FROM cves WHERE published >= $1 AND published < $2 AND state = 'PUBLISHED' AND id IN (SELECT cve_id FROM kev)
+		     GROUP BY date_trunc('month', published), GROUPING SETS ((severity), ()) ORDER BY 1,2`
+	}
+	rows, err := s.db.QueryContext(ctx, q, p.From, p.To)
 	if err != nil {
 		return nil, err
 	}
@@ -593,19 +604,26 @@ func (s *Server) ecosystems(ctx context.Context, distro string) ([]Ecosystem, er
 // CVEDetail is a CVE plus, for each distribution, every package it lists as
 // affected and whether that package is fixed.
 type CVEDetail struct {
-	ID          string          `json:"id"`
-	State       string          `json:"state"`
-	Published   *time.Time      `json:"published"`
-	Title       *string         `json:"title"`
-	Description *string         `json:"description"`
-	Severity    string          `json:"severity"`
-	CVSSScore   *float64        `json:"cvss_score"`
-	CVSSVector  *string         `json:"cvss_vector"`
-	CVSSSource  *string         `json:"cvss_source"`
-	KEV         bool            `json:"kev"`
-	CWEs        []string        `json:"cwes"`
-	Metrics     json.RawMessage `json:"metrics"`
-	Packages    []CVEPackage    `json:"packages"`
+	ID          string     `json:"id"`
+	State       string     `json:"state"`
+	Published   *time.Time `json:"published"`
+	Title       *string    `json:"title"`
+	Description *string    `json:"description"`
+	Severity    string     `json:"severity"`
+	CVSSScore   *float64   `json:"cvss_score"`
+	CVSSVector  *string    `json:"cvss_vector"`
+	CVSSSource  *string    `json:"cvss_source"`
+	// KEV is set when CISA's catalog of Known Exploited Vulnerabilities lists
+	// the CVE, or its CVE record carries CISA's mark that it does. The rest is
+	// what the catalog says, when the CVE is in the edition that is loaded.
+	KEV           bool            `json:"kev"`
+	KEVAdded      *string         `json:"kev_added,omitempty"`      // the day CISA listed it, YYYY-MM-DD
+	KEVDue        *string         `json:"kev_due,omitempty"`        // its date for US federal agencies
+	KEVName       string          `json:"kev_name,omitempty"`       // what the catalog calls it
+	KEVRansomware bool            `json:"kev_ransomware,omitempty"` // known to be used in ransomware campaigns
+	CWEs          []string        `json:"cwes"`
+	Metrics       json.RawMessage `json:"metrics"`
+	Packages      []CVEPackage    `json:"packages"`
 }
 
 // CVEPackage is one affected package in one release of one distribution.
@@ -637,11 +655,18 @@ func (s *Server) cveDetail(ctx context.Context, id string) (*CVEDetail, error) {
 	d := &CVEDetail{}
 	var metrics []byte
 	var score sql.NullFloat64
-	err := s.db.QueryRowContext(ctx, `SELECT id, state, published, title, description, severity, cvss_score, cvss_vector, cvss_source, kev, cwes, metrics FROM cves WHERE id = $1`, id).
-		Scan(&d.ID, &d.State, &d.Published, &d.Title, &d.Description, &d.Severity, &score, &d.CVSSVector, &d.CVSSSource, &d.KEV, pq.Array(&d.CWEs), &metrics)
+	var kevName sql.NullString
+	var kevRansomware sql.NullBool
+	err := s.db.QueryRowContext(ctx, `
+		SELECT c.id, c.state, c.published, c.title, c.description, c.severity, c.cvss_score, c.cvss_vector, c.cvss_source, c.kev OR k.cve_id IS NOT NULL, c.cwes, c.metrics,
+		       to_char(k.date_added, 'YYYY-MM-DD'), to_char(k.due_date, 'YYYY-MM-DD'), k.name, k.ransomware
+		FROM cves c LEFT JOIN kev k ON k.cve_id = c.id WHERE c.id = $1`, id).
+		Scan(&d.ID, &d.State, &d.Published, &d.Title, &d.Description, &d.Severity, &score, &d.CVSSVector, &d.CVSSSource, &d.KEV, pq.Array(&d.CWEs), &metrics,
+			&d.KEVAdded, &d.KEVDue, &kevName, &kevRansomware)
 	if err != nil {
 		return nil, err
 	}
+	d.KEVName, d.KEVRansomware = kevName.String, kevRansomware.Bool
 	d.CVSSScore = nf(score)
 	d.Metrics = json.RawMessage(metrics)
 	if d.CWEs == nil {

@@ -9,6 +9,7 @@ import { MttrSection } from '../sections/MttrSection'
 import { DistributionSection } from '../sections/DistributionSection'
 import { OutcomeSection } from '../sections/OutcomeSection'
 import { BacklogSection } from '../sections/BacklogSection'
+import { KevNotice, KevSection } from '../sections/Kev'
 import { CveFlowSection } from '../sections/CveFlowSection'
 import { BrowseSection } from '../sections/BrowseSection'
 import { CveLookup } from '../sections/CveLookup'
@@ -23,12 +24,14 @@ export function OverviewPage({ f, update, distros }: { f: Filters; update: (p: P
   return (
     <>
       <FilterBar f={f} update={update} distros={distros} />
+      <KevNotice f={f} update={update} />
       <Hero f={f} update={update} distros={distros} selected={selected} />
       <FixesSection f={f} distros={distros} selected={selected} onDrill={drill} />
       <MttrSection f={f} distros={distros} selected={selected} />
       <DistributionSection f={f} distros={distros} selected={selected} onDrill={drill} />
       <OutcomeSection f={f} distros={distros} selected={selected} onDrill={drill} />
       <BacklogSection f={f} distros={distros} selected={selected} onDrill={drill} />
+      <KevSection f={f} update={update} distros={distros} selected={selected} onDrill={drill} />
       <CveFlowSection f={f} />
       <BrowseSection f={f} distros={distros} selected={selected} b={b} set={set} reset={() => replace({})} />
       <CveLookup distros={distros} />

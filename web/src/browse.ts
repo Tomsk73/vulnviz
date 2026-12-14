@@ -23,6 +23,8 @@ export interface Browse {
   month: string            // one 'YYYY-MM', '' = the whole range: on the charts' month basis for timed fixes, of CVE publication otherwise
   anyDate: boolean         // CVEs published at any time, not only in the date range (what the backlog counts); not for timed fixes
   unreported: boolean      // include open CVEs a scanner does not report (the backlog does; the charts do not)
+  kev: boolean             // only known exploited CVEs (CISA's catalog), when the page is not already filtered to them
+  kevWhen: string          // known exploited CVEs on one side of CISA's dates (see kevWhens); '' = any
   pkg: string              // one package, by its exact name; '' = any
   q: string                // CVE ID or package name
   sort: SortKey
@@ -32,7 +34,25 @@ export interface Browse {
 
 export const browseDefaults: Browse = {
   status: 'timed', distro: '', severity: 'all', min: '', max: '', undated: false, state: '', lifecycle: '', month: '', anyDate: false, unreported: false,
-  pkg: '', q: '', sort: 'days', dir: 'desc', page: 0,
+  kev: false, kevWhen: '', pkg: '', q: '', sort: 'days', dir: 'desc', page: 0,
+}
+
+/**
+ * The ways a list of known exploited CVEs is divided by CISA's dates, as the API's kev_when takes them. The
+ * first three divide timed fixes by when the fix shipped; the last two divide what is open by the due date.
+ */
+export const kevWhens = ['by_listing', 'listing_to_due', 'after_due', 'past_due', 'not_due'] as const
+export const kevWhenLabel: Record<string, string> = {
+  by_listing: 'fix shipped by the day CISA listed the CVE',
+  listing_to_due: 'fix shipped after CISA listed the CVE, by its due date',
+  after_due: 'fix shipped after CISA’s due date',
+  past_due: 'CISA’s due date has passed',
+  not_due: 'CISA’s due date has not passed',
+}
+/** Whether a division applies to a list: the first three to timed fixes, the others to what is open. */
+export function kevWhenFits(when: string, status: Browse['status']): boolean {
+  if (when === 'past_due' || when === 'not_due') return status === 'open'
+  return when !== '' && status === 'timed'
 }
 
 /** What a chart hands over when one of its marks is selected. */
@@ -45,7 +65,7 @@ export function bucketRange(r: { min_days: number | null; max_days: number | nul
 
 const key: Record<keyof Browse, string> = {
   status: 'b_status', distro: 'b_distro', severity: 'b_severity', min: 'b_min', max: 'b_max', undated: 'b_undated', state: 'b_state', lifecycle: 'b_version',
-  month: 'b_month', anyDate: 'b_any', unreported: 'b_unreported', pkg: 'b_pkg', q: 'b_q', sort: 'b_sort', dir: 'b_dir', page: 'b_page',
+  month: 'b_month', anyDate: 'b_any', unreported: 'b_unreported', kev: 'b_kev', kevWhen: 'b_kev_when', pkg: 'b_pkg', q: 'b_q', sort: 'b_sort', dir: 'b_dir', page: 'b_page',
 }
 
 function read(): Browse {
@@ -70,6 +90,8 @@ function read(): Browse {
     month: /^\d{4}-\d{2}$/.test(month) ? month : '',
     anyDate: q.get(key.anyDate) === '1',
     unreported: q.get(key.unreported) === '1',
+    kev: q.get(key.kev) === '1',
+    kevWhen: oneOf('kevWhen', kevWhens, '' as typeof kevWhens[number] | ''),
     pkg: q.get(key.pkg) ?? '',
     q: q.get(key.q) ?? '',
     sort: oneOf('sort', ['days', 'published', 'fixed', 'severity'] as const, 'days'),

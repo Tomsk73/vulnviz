@@ -11,6 +11,12 @@ cve:
   releases_api: https://api.github.com/repos/CVEProject/cvelistV5/releases
   # bulk_url: /data/cves_all.zip.zip   # optional local override for offline loads
 
+# CISA's catalog of Known Exploited Vulnerabilities: which CVEs are known to
+# have been exploited, the day CISA listed each one and the due date it sets.
+kev:
+  url: https://www.cisa.gov/sites/default/files/feeds/known_exploited_vulnerabilities.json
+  # url: /data/known_exploited_vulnerabilities.json   # optional local copy for offline loads
+
 distros:
   - id: chainguard
     name: Chainguard

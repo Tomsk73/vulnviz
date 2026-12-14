@@ -40,6 +40,7 @@ export interface RecordRow {
   days: number | null            // publication to fix, or to the last refresh when open; null for a fix with no date
   advisory_id: string; state?: string; state_note?: string; reported: boolean
   lifecycle?: string             // open, where it is known: 'eol' or 'current' (see palette lifecycles)
+  kev?: boolean                  // the CVE is in CISA's Known Exploited Vulnerabilities catalog
   ecosystem?: string; package?: string          // package mode
   packages: number; package_names: string[] | null   // CVE mode: distinct package names (fixed ones of a timed fix, unfixed ones when open), and the first few
 }
@@ -56,13 +57,51 @@ export interface CVEPackage {
 export interface CVEDetail {
   id: string; state: string; published: string | null; title: string | null; description: string | null
   severity: string; cvss_score: number | null; cvss_vector: string | null; cvss_source: string | null; kev: boolean; cwes: string[]
+  /** What CISA's catalog says of a known exploited CVE: the day it was listed, the due date it sets US federal agencies (both YYYY-MM-DD), its name there, and known use in ransomware campaigns. */
+  kev_added?: string; kev_due?: string; kev_name?: string; kev_ransomware?: boolean
   metrics: { source: string; version: string; score: number; severity: string; vector?: string }[]
   packages: CVEPackage[]
 }
+/** The edition of CISA's Known Exploited Vulnerabilities catalog that is loaded. */
+export interface KEVCatalog { version: string; released: string | null; entries: number; loaded_at: string }
+/**
+ * How one distribution stands on the known exploited CVEs. listed, fixed, open and open_past_due count what a
+ * scanner reports for the ones published in the date range (open_past_due: still open after the due date CISA
+ * sets). timed counts the fixes time to fix is measured on, divided by when the fix shipped: by the day CISA
+ * listed the CVE, after that but by its due date, or after the due date. median is days from publication, as everywhere.
+ */
+export interface KEVRow {
+  distro: string; listed: number; fixed: number; open: number; open_past_due: number
+  timed: number; by_listing: number; listing_to_due: number; after_due: number; median: number | null
+}
+/** catalog is null until `ingest kev` has loaded one. */
+export interface KEVSummary { catalog: KEVCatalog | null; rows: KEVRow[] }
 export interface Status {
   cves: number; cve_first_published: string | null; cve_last_published: string | null
   last_cve_load: string | null; last_rebuild: string | null
   runs: { id: number; source: string; mode: string; started_at: string; finished_at: string | null; status: string; records: number; detail: string | null }[]
+}
+
+/** One distribution in a comparison report, with its figures for the period. */
+export interface ReportDistro {
+  id: string; name: string; derived_dates: boolean; how?: string; matched_open: boolean
+  fixes: number; before_publication: number; median: number | null; p90: number | null; within_7_days: number | null; within_30_days: number | null
+  fixed: number; open: number; open_now: number; open_with_status: number
+  /** Of the period's known exploited CVEs: what is fixed and open in the report's unit, and how many CVEs the feed lists. */
+  kev_fixed: number; kev_open: number; kev_cves: number
+}
+/** A headline of a report: a measure on which its distribution has the best figure of those compared. */
+/** derived marks a headline figure that rests on fix dates the distribution does not publish, as the stars in versus do. */
+export interface ReportLead { measure: string; value: string; label: string; versus: string; derived: boolean }
+/** best marks the best figure of a row; derived marks one that rests on fix dates the distribution does not publish. */
+export interface ReportCell { text: string; value: number | null; best: boolean; derived: boolean }
+export interface ReportMeasure { key: string; label: string; cells: ReportCell[] }
+/** A comparison report as the API composes it: distros[0] is the one it is about, and cells follow the order of distros. */
+export interface Report {
+  title: string; subtitle: string; filename: string; from: string; to: string; unit: 'cve' | 'package'; severity: string[]; derived: boolean
+  /** kev: the report covers known exploited CVEs only. kev_catalog: the edition its known exploited figures come from, absent when none is loaded. */
+  kev: boolean; kev_catalog?: KEVCatalog
+  data_as_of: string | null; distros: ReportDistro[]; leads: ReportLead[]; no_lead?: string; measures: ReportMeasure[]; notes: string[]
 }
 
 export interface Envelope<T> { data: T; data_as_of?: string }

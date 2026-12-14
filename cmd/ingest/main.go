@@ -8,8 +8,9 @@
 //	ingest fixtimes [ids...]    derive fix times a feed does not publish (distros with a fix_times source)
 //	ingest triage [ids...]      load the tracker's status of unfixed CVEs (distros with a triage source)
 //	ingest lifecycle [ids...]   say whether upstream still maintains each package's version (distros with a lifecycle source)
+//	ingest kev                  load CISA's catalog of Known Exploited Vulnerabilities (needs no rebuild)
 //	ingest aggregate            rebuild fact tables and monthly roll-ups
-//	ingest all                  cve + advisories + aggregate
+//	ingest all                  cve + kev + advisories + aggregate
 //	ingest migrate              apply schema migrations only
 package main
 
@@ -37,7 +38,7 @@ func main() {
 	tempDir := flag.String("temp-dir", envOr("VULNVIZ_TEMP", os.TempDir()), "scratch directory for downloads")
 	skipAgg := flag.Bool("no-aggregate", false, "do not rebuild derived tables after loading")
 	flag.Usage = func() {
-		fmt.Fprintln(os.Stderr, "usage: ingest [flags] <cve|advisories|sync|fix-dates|fixtimes|triage|lifecycle|aggregate|all|migrate> [distro ids...]")
+		fmt.Fprintln(os.Stderr, "usage: ingest [flags] <cve|advisories|sync|fix-dates|fixtimes|triage|lifecycle|kev|aggregate|all|migrate> [distro ids...]")
 		flag.PrintDefaults()
 	}
 	flag.Parse()
@@ -212,11 +213,23 @@ func main() {
 			}
 			loadLifecycle(d)
 		}
+	case "kev":
+		// The API reads the catalog as stored: nothing derived depends on it.
+		if _, err := ingest.LoadKEV(ctx, conn, client, cfg.KEV); err != nil {
+			fatal(err)
+		}
+		return
 	case "aggregate":
 		*skipAgg = false
 	case "all":
 		if _, err := ingest.LoadCVEs(ctx, conn, client, cfg.CVE); err != nil {
 			fatal(err)
+		}
+		// A catalog that cannot be fetched leaves the stored one in place and
+		// does not stop the advisories from loading.
+		if _, err := ingest.LoadKEV(ctx, conn, client, cfg.KEV); err != nil {
+			slog.Error("KEV catalog load failed", "err", err)
+			failed = true
 		}
 		for _, d := range selected() {
 			if _, err := ingest.LoadDistroBulk(ctx, conn, client, d); err != nil {

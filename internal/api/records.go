@@ -43,14 +43,18 @@ type recordParams struct {
 	Lifecycle   string
 	ByLifecycle bool
 	Month       *time.Time // one month: of the charts' month basis for timed fixes, of CVE publication otherwise
-	CVE         string     // exact CVE ID
-	CVELike     string     // LIKE pattern on the CVE ID
-	PkgLike     string     // ILIKE pattern on the package name
-	Package     string     // exact package name
-	Sort        string     // days | published | fixed | severity
-	Desc        bool
-	Limit       int
-	Offset      int
+	// KEVWhen keeps the known exploited CVEs that pass one test against
+	// CISA's dates (see kevWhen): of the fix for timed fixes, of the due date
+	// for open records.
+	KEVWhen string
+	CVE     string // exact CVE ID
+	CVELike string // LIKE pattern on the CVE ID
+	PkgLike string // ILIKE pattern on the package name
+	Package string // exact package name
+	Sort    string // days | published | fixed | severity
+	Desc    bool
+	Limit   int
+	Offset  int
 }
 
 var (
@@ -149,6 +153,17 @@ func parseRecordParams(r *http.Request) (recordParams, error) {
 		}
 		rp.Month = &m
 	}
+	if v := q.Get("kev_when"); v != "" {
+		if _, ok := kevWhen[v]; !ok {
+			return rp, fmt.Errorf("kev_when must be by_listing, listing_to_due, after_due, past_due or not_due")
+		}
+		if timed := kevWhenTimed(v); timed && rp.Status != "timed" {
+			return rp, fmt.Errorf("kev_when=%s applies to timed fixes only", v)
+		} else if !timed && rp.Status != "open" {
+			return rp, fmt.Errorf("kev_when=%s applies to open records only", v)
+		}
+		rp.KEVWhen = v
+	}
 	search := q.Get("q")
 	if len(search) > 200 {
 		return rp, fmt.Errorf("q is too long")
@@ -213,6 +228,7 @@ type Record struct {
 	StateNote    string     `json:"state_note,omitempty"` // and its own wording, e.g. "Minor issue"
 	Lifecycle    string     `json:"lifecycle,omitempty"`  // open records: eol | current where the version's lifecycle is known
 	Reported     bool       `json:"reported"`             // a vulnerability scanner reports it while unfixed
+	KEV          bool       `json:"kev,omitempty"`        // the CVE is in CISA's catalog of Known Exploited Vulnerabilities
 	Ecosystem    string     `json:"ecosystem,omitempty"`
 	Package      string     `json:"package,omitempty"`
 	Packages     int64      `json:"packages"`
@@ -267,6 +283,10 @@ func recordCore(p params, rp recordParams, b *argBuilder) string {
 	if rp.ByLifecycle {
 		where = append(where, "lifecycle = "+b.add(rp.Lifecycle))
 	}
+	if rp.KEVWhen != "" {
+		// Not a join: the catalog has a cve_id of its own, and the list's columns are named bare.
+		where = append(where, "EXISTS (SELECT 1 FROM kev k WHERE k.cve_id = f.cve_id AND "+kevWhen[rp.KEVWhen]+")")
+	}
 	return src + " f WHERE " + strings.Join(where, " AND ")
 }
 
@@ -306,7 +326,8 @@ func recordQueries(p params, rp recordParams) (countQ string, countArgs []any, p
 	from := recordCore(p, rp, pb)
 	order := recordOrder(p, rp)
 	page := fmt.Sprintf("ORDER BY %s LIMIT %s OFFSET %s", order, pb.add(rp.Limit), pb.add(rp.Offset))
-	cols := "distro, cve_id, status, severity, cvss_score, cve_published, fix_time, days, advisory_id, state, state_note, scanner_visible, lifecycle"
+	// The last column says whether the row's CVE is a known exploited one; it is looked up for the rows of the page only.
+	cols := "distro, cve_id, status, severity, cvss_score, cve_published, fix_time, days, advisory_id, state, state_note, scanner_visible, lifecycle, (" + kevOnly + ")"
 	if p.Unit == "package" {
 		pageQ = fmt.Sprintf("SELECT %s, ecosystem, package, 1::bigint, NULL::text[] FROM %s %s", cols, from, page)
 		return countQ, cb.args, pageQ, pb.args
@@ -358,7 +379,7 @@ func (s *Server) records(ctx context.Context, p params, rp recordParams) (*Recor
 			var names pq.StringArray
 			var note sql.NullString
 			if err := rows.Scan(&r.Distro, &r.CVE, &r.Status, &r.Severity, &score, &r.CVEPublished, &r.FixTime, &days,
-				&r.AdvisoryID, &r.State, &note, &r.Reported, &r.Lifecycle, &r.Ecosystem, &r.Package, &r.Packages, &names); err != nil {
+				&r.AdvisoryID, &r.State, &note, &r.Reported, &r.Lifecycle, &r.KEV, &r.Ecosystem, &r.Package, &r.Packages, &names); err != nil {
 				return err
 			}
 			r.CVSSScore, r.Days, r.PackageNames, r.StateNote = nf(score), nf(days), names, note.String

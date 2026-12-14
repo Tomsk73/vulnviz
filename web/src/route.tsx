@@ -1,14 +1,15 @@
 import { AnchorHTMLAttributes, MouseEvent, useEffect, useState } from 'react'
 
-/** The overview compares every distribution; a distribution's own page digs into one. */
-export type Route = { page: 'overview' } | { page: 'distro'; id: string }
+/** The overview compares every distribution; a distribution's own page digs into one; the report page makes a PDF of a comparison. */
+export type Route = { page: 'overview' } | { page: 'distro'; id: string } | { page: 'report' }
 
 function read(): Route {
+  if (/^\/report\/?$/.test(location.pathname)) return { page: 'report' }
   const m = location.pathname.match(/^\/distro\/([^/]+)\/?$/)
   return m ? { page: 'distro', id: decodeURIComponent(m[1]) } : { page: 'overview' }
 }
 
-const pathOf = (r: Route) => (r.page === 'distro' ? `/distro/${encodeURIComponent(r.id)}` : '/')
+const pathOf = (r: Route) => (r.page === 'distro' ? `/distro/${encodeURIComponent(r.id)}` : r.page === 'report' ? '/report' : '/')
 
 // The filters that carry from one page to another. A release filter and the
 // record browser's state belong to the page they were set on.

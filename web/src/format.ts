@@ -53,3 +53,8 @@ export function date(s: string | null | undefined): string {
   if (!s) return '–'
   return new Date(s).toLocaleDateString(undefined, { dateStyle: 'medium' })
 }
+/** A calendar day given as YYYY-MM-DD. It is not a moment, so it reads the same in every timezone. */
+export function day(s: string | null | undefined): string {
+  if (!s) return '–'
+  return new Date(`${s}T00:00:00Z`).toLocaleDateString(undefined, { dateStyle: 'medium', timeZone: 'UTC' })
+}

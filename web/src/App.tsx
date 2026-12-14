@@ -5,6 +5,7 @@ import { dateTime } from './format'
 import { RouteLink, useRoute } from './route'
 import { OverviewPage } from './pages/OverviewPage'
 import { DistroPage } from './pages/DistroPage'
+import { ReportPage } from './pages/ReportPage'
 import { DistroNav } from './sections/DistroNav'
 
 export default function App() {
@@ -23,7 +24,9 @@ export default function App() {
       {distros.length > 0 && <DistroNav distros={distros} route={route} />}
       {distros.length > 0 && (route.page === 'distro'
         ? <DistroPage key={route.id} id={route.id} f={f} update={update} distros={distros} />
-        : <OverviewPage f={f} update={update} distros={distros} />)}
+        : route.page === 'report'
+          ? <ReportPage distros={distros} />
+          : <OverviewPage f={f} update={update} distros={distros} />)}
       {distrosRaw && distros.length === 0 && (
         <p className="empty-note">No advisory data has been loaded yet. Run the ingest job, then reload this page.</p>
       )}

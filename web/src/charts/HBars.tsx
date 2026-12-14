@@ -33,8 +33,10 @@ function twoLines(s: string): string[] {
  * the group index of the bar or segment, or no group when a whole stacked row
  * is chosen (from the keyboard, or by clicking beside the bar).
  */
-export function HBars({ categories, groups, mode, title, percent, onSelect, selectHint }: {
+export function HBars({ categories, groups, mode, title, percent, valueFormat, onSelect, selectHint }: {
   categories: string[]; groups: HGroup[]; mode: 'grouped' | 'stacked'; title: string; percent?: boolean
+  /** How a value that is not a count is written beside its bar and in the tooltip, e.g. days with a decimal. */
+  valueFormat?: (v: number) => string
   onSelect?: (category: number, group?: number) => void; selectHint?: string
 }) {
   const [ref, width] = useSize<HTMLDivElement>()
@@ -92,7 +94,7 @@ export function HBars({ categories, groups, mode, title, percent, onSelect, sele
                         <rect x={0} y={yy - 1} width={innerW} height={barH + 2} fill="transparent" />
                         {w > 0 && <path d={`M0,${yy} H${w - r} Q${w},${yy} ${w},${yy + r} V${yy + barH - r} Q${w},${yy + barH} ${w - r},${yy + barH} H0 Z`} fill={g.color} />}
                         {/* One bar per row leaves room to print its value, so it need not be hovered to be read. */}
-                        {groups.length === 1 && <text x={w + 8} y={yy + barH / 2} dy="0.35em" style={{ fill: 'var(--ink-2)', fontSize: 12, fontWeight: 600 }}>{percent ? `${v.toFixed(v > 0 && v < 10 ? 1 : 0)}%` : compact(v)}</text>}
+                        {groups.length === 1 && <text x={w + 8} y={yy + barH / 2} dy="0.35em" style={{ fill: 'var(--ink-2)', fontSize: 12, fontWeight: 600 }}>{valueFormat ? valueFormat(v) : percent ? `${v.toFixed(v > 0 && v < 10 ? 1 : 0)}%` : compact(v)}</text>}
                       </g>
                     )
                   })}
@@ -123,7 +125,7 @@ export function HBars({ categories, groups, mode, title, percent, onSelect, sele
       )}
       {hover && (
         <Tooltip x={m.left + innerW / 2} y={m.top + hover.c * rowH} width={width} title={categories[hover.c]} hint={onSelect && selectHint}
-          rows={(hover.g != null ? [groups[hover.g]] : groups).map(g => ({ label: g.label, value: percent ? `${(g.values[hover.c] ?? 0).toFixed(1)}%` : int(g.values[hover.c] ?? 0), color: g.color, square: true }))} />
+          rows={(hover.g != null ? [groups[hover.g]] : groups).map(g => ({ label: g.label, value: valueFormat ? valueFormat(g.values[hover.c] ?? 0) : percent ? `${(g.values[hover.c] ?? 0).toFixed(1)}%` : int(g.values[hover.c] ?? 0), color: g.color, square: true }))} />
       )}
     </div>
   )

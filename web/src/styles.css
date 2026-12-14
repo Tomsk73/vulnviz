@@ -12,6 +12,7 @@
   --accent-ink: #ffffff;
   --wash: rgba(15, 111, 104, 0.08);
   --danger: #c43b3b;
+  --danger-ink: #ffffff; /* text on a --danger fill */
   --font: "Schibsted Grotesk", system-ui, -apple-system, "Segoe UI", sans-serif;
   /* categorical series (validated order) */
   --s1: #2a78d6; --s2: #eb6834; --s3: #1baf7a; --s4: #eda100; --s5: #e87ba4; --s6: #008300; --s7: #6250d6; --s8: #e34948;
@@ -25,7 +26,7 @@
     color-scheme: dark;
     --plane: #0f1211; --surface: #1a1a19; --ink: #eef0ec; --ink-2: #bfc5c0; --ink-3: #8a918d;
     --grid: #2b2d2a; --axis: #3a3d39; --ring: rgba(255,255,255,0.1);
-    --accent: #3fb8ad; --accent-ink: #0f1211; --wash: rgba(63,184,173,0.14); --danger: #e66767;
+    --accent: #3fb8ad; --accent-ink: #0f1211; --wash: rgba(63,184,173,0.14); --danger: #e66767; --danger-ink: #0f1211;
     --s1: #3987e5; --s2: #d95926; --s3: #199e70; --s4: #c98500; --s5: #d55181; --s6: #008300; --s7: #9085e9; --s8: #e66767;
     --sev-none: #3a3f3c; --sev-unknown: #4c5350;
     --sev-low: #184f95; --sev-medium: #256abf; --sev-high: #3987e5; --sev-critical: #86b6ef;
@@ -36,7 +37,7 @@
   color-scheme: dark;
   --plane: #0f1211; --surface: #1a1a19; --ink: #eef0ec; --ink-2: #bfc5c0; --ink-3: #8a918d;
   --grid: #2b2d2a; --axis: #3a3d39; --ring: rgba(255,255,255,0.1);
-  --accent: #3fb8ad; --accent-ink: #0f1211; --wash: rgba(63,184,173,0.14); --danger: #e66767;
+  --accent: #3fb8ad; --accent-ink: #0f1211; --wash: rgba(63,184,173,0.14); --danger: #e66767; --danger-ink: #0f1211;
   --s1: #3987e5; --s2: #d95926; --s3: #199e70; --s4: #c98500; --s5: #d55181; --s6: #008300; --s7: #9085e9; --s8: #e66767;
   --sev-none: #3a3f3c; --sev-unknown: #4c5350;
   --sev-low: #184f95; --sev-medium: #256abf; --sev-high: #3987e5; --sev-critical: #86b6ef;
@@ -278,5 +279,49 @@ table.data tr.detail-row > td { white-space: normal; padding: 4px 12px 16px; bac
 .meter i:last-child { border-radius: 0 4px 4px 0; }
 .meter i:only-child { border-radius: 4px; }
 .link[aria-pressed="true"] { text-decoration: underline; }
+
+/* Known exploited CVEs -------------------------------------------------- */
+/* The mark names what it means, so it never rests on its colour alone. */
+.kev { display: inline-block; margin-left: 6px; padding: 1px 7px; border-radius: 6px; font-size: 12px; font-weight: 600; line-height: 1.45; white-space: nowrap; vertical-align: 1px;
+  background: var(--danger); color: var(--danger-ink); }
+table.data td .kev { padding: 0 5px; font-size: 10.5px; letter-spacing: .03em; }
+.kev-notice { margin: 14px 0 0; padding: 9px 12px; max-width: 100ch; border: 1px solid var(--accent); border-radius: 8px; background: var(--wash); font-size: 13.5px; }
+.tile .t-value small { font-size: 15px; font-weight: 500; letter-spacing: 0; color: var(--ink-2); }
+.empty-note code { font-size: 12.5px; color: var(--ink-2); }
+
+/* Report page ---------------------------------------------------------- */
+.distro-nav .report-link { margin-left: auto; }
+.report-head h2 { max-width: none; }
+.report-form { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 14px 16px; }
+.report-form label, .report-form .field { display: flex; flex-direction: column; gap: 5px; font-size: 13px; font-weight: 600; color: var(--ink-2); }
+.report-form .group { display: inline-flex; flex-wrap: wrap; gap: 6px; }
+.report-form a.btn { text-decoration: none; }
+.btn.primary { background: var(--accent); color: var(--accent-ink); border-color: var(--accent); font-weight: 600; }
+.report-preview { margin-top: 28px; padding: 26px clamp(16px, 3vw, 34px) 22px; background: var(--surface); border: 1px solid var(--ring); border-radius: 12px; max-width: 980px; transition: opacity .2s; }
+.report-preview.loading { opacity: .55; }
+.report-preview h3 { font-size: 26px; font-weight: 700; letter-spacing: -0.015em; line-height: 1.15; margin: 0 0 4px; }
+.report-kicker, .report-label { font-size: 11.5px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; color: var(--ink-3); margin: 0 0 8px; }
+.report-label { color: var(--ink-2); margin: 26px 0 10px; }
+.report-sub { color: var(--ink-2); margin: 0; padding-bottom: 16px; border-bottom: 1px solid var(--grid); }
+.report-nolead { margin: 22px 0 0; max-width: 70ch; }
+/* Up to four headlines, which sit on one row where there is room. */
+.report-preview .tiles { grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); }
+.report-preview .tile { background: var(--plane); border: 0; border-left: 3px solid var(--c); border-radius: 4px 10px 10px 4px; }
+.report-preview .tile .t-value { font-weight: 700; margin: 0 0 4px; }
+.report-preview .tile .t-value.words { font-size: 19px; line-height: 1.25; }
+.report-preview .tile .t-label { font-weight: 500; color: var(--ink); }
+.report-preview .tile .t-note { color: var(--ink-2); margin-top: 6px; }
+/* Holds the table's screen-reader text inside the scrolling box, so it cannot widen the page. */
+.report-preview .table-wrap { position: relative; }
+table.report-table th[scope="row"] { font-weight: 500; color: var(--ink); position: static; }
+/* Names and measures may wrap, so that the figures stay in view on a narrow screen. */
+table.report-table th { white-space: normal; }
+table.report-table thead th { vertical-align: bottom; }
+table.report-table tbody tr:last-child th { border-bottom: 0; }
+table.report-table td { color: var(--ink-2); }
+table.report-table td.best { color: var(--ink); font-weight: 700; }
+table.report-table .swatch { display: inline-block; width: 9px; height: 9px; border-radius: 3px; margin-right: 6px; }
+table.report-table tr > :nth-child(2) { background: var(--plane); }
+.report-notes { max-width: none; }
 .legend i.wash { opacity: .3; }
 .section-head .tools .input { min-width: 180px; }

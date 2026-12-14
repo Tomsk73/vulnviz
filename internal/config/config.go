@@ -180,9 +180,20 @@ type CVESource struct {
 	BulkURL string `yaml:"bulk_url"`
 }
 
+// KEVSource describes where CISA's catalog of Known Exploited Vulnerabilities
+// comes from.
+type KEVSource struct {
+	// URL is the catalog's JSON feed, or a local path to a copy of it.
+	URL string `yaml:"url"`
+}
+
+// DefaultKEVURL is the catalog as CISA publishes it.
+const DefaultKEVURL = "https://www.cisa.gov/sites/default/files/feeds/known_exploited_vulnerabilities.json"
+
 // Config is the whole file.
 type Config struct {
 	CVE     CVESource `yaml:"cve"`
+	KEV     KEVSource `yaml:"kev"`
 	Distros []Distro  `yaml:"distros"`
 }
 
@@ -278,6 +289,9 @@ func Load(path string) (*Config, error) {
 	}
 	if c.CVE.ReleasesAPI == "" {
 		c.CVE.ReleasesAPI = "https://api.github.com/repos/CVEProject/cvelistV5/releases"
+	}
+	if c.KEV.URL == "" {
+		c.KEV.URL = DefaultKEVURL
 	}
 	return &c, nil
 }

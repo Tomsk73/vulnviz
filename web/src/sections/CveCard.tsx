@@ -1,6 +1,7 @@
 import { CVEDetail, CVEPackage, DistroInfo } from '../api'
 import { distroColor, openStateLabel, severityLabel } from '../palette'
-import { date, dateTime, days } from '../format'
+import { date, dateTime, day, days } from '../format'
+import { KevMark } from './Kev'
 
 /** "Fixed 12 Mar 2025", "Fixed, date not known", "Not fixed: no advisory planned". */
 function statusText(p: CVEPackage): string {
@@ -29,9 +30,12 @@ export function CveCard({ detail, distros, embedded }: { detail: CVEDetail; dist
   const open = detail.packages.filter(p => p.status === 'open').length
   return (
     <div className={`cve-card${embedded ? ' embedded' : ''}`}>
-      <h3>{detail.id} <span className={`sev ${detail.severity}`}>{severityLabel[detail.severity]}{detail.cvss_score != null ? ` ${detail.cvss_score}` : ''}</span>{detail.kev && <span className="sev" style={{ background: 'var(--danger)', marginLeft: 6 }}>Known exploited</span>}</h3>
+      <h3>{detail.id} <span className={`sev ${detail.severity}`}>{severityLabel[detail.severity]}{detail.cvss_score != null ? ` ${detail.cvss_score}` : ''}</span>{detail.kev && <KevMark long name={detail.kev_name} />}</h3>
       <div className="meta">
         <span>Published {dateTime(detail.published)}</span>
+        {/* What CISA's catalog says, where the loaded edition has the CVE; the mark alone can also come from the CVE record. */}
+        {detail.kev_added && <span>Listed by CISA as exploited {day(detail.kev_added)}{detail.kev_due && <>, due date {day(detail.kev_due)}</>}</span>}
+        {detail.kev_ransomware && <span>Used in ransomware campaigns</span>}
         {detail.cvss_source && <span>Score from {detail.cvss_source}</span>}
         {detail.cwes.length > 0 && <span>{detail.cwes.join(', ')}</span>}
         <span>{detail.state.toLowerCase()}</span>

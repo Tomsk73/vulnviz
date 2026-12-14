@@ -18,7 +18,7 @@ const backlogList: Partial<Browse> = { status: 'open', anyDate: true, unreported
 /** What one distribution has open right now: how old it is, how severe, and why the distribution says it is still open. */
 export function DistroBacklogSection({ f, d, onDrill }: { f: Filters; d: DistroInfo; onDrill: Drill }) {
   const p = apiParams(f, [d.id])
-  const { data, loading, error } = useGet<{ rows: OpenRow[] }>('/api/v1/backlog', { distros: p.distros, severity: p.severity, ecosystem: p.ecosystem, unit: p.unit })
+  const { data, loading, error } = useGet<{ rows: OpenRow[] }>('/api/v1/backlog', { distros: p.distros, severity: p.severity, ecosystem: p.ecosystem, unit: p.unit, kev: p.kev })
   const rows = useMemo(() => (data?.rows ?? []).filter(r => r.distro === d.id), [data, d.id])
   const ages = useMemo(() => {
     const seen: OpenRow[] = []

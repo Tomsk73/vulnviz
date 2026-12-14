@@ -70,6 +70,13 @@ export function FilterBar({ f, update, distros, only }: { f: Filters; update: (p
           {severities.map(s => <option key={s} value={s}>{severityLabel[s]}</option>)}
         </select>
       </label>
+      <label title="Every CVE, or only the ones in CISA's Known Exploited Vulnerabilities catalog">
+        <span className="sr-only">CVEs counted</span>
+        <select className="select" value={f.kev ? 'kev' : 'all'} onChange={e => update({ kev: e.target.value === 'kev' })}>
+          <option value="all">All CVEs</option>
+          <option value="kev">Known exploited (CISA KEV)</option>
+        </select>
+      </label>
       <label>
         <span className="sr-only">Release</span>
         <select className="select" value={f.ecosystem} onChange={e => update({ ecosystem: e.target.value })}>

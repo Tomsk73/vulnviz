@@ -4,7 +4,7 @@ export DATABASE_URL
 TAG ?= dev
 KIND_CLUSTER ?= vulnviz
 
-.PHONY: build test run-api run-web db-up db-down ingest-all ingest-cve ingest-advisories ingest-sync ingest-fix-dates ingest-fixtimes ingest-triage ingest-lifecycle aggregate images kind-up kind-load kind-deploy kind-bootstrap kind-down manifests
+.PHONY: build test run-api run-web db-up db-down ingest-all ingest-cve ingest-kev ingest-advisories ingest-sync ingest-fix-dates ingest-fixtimes ingest-triage ingest-lifecycle aggregate images kind-up kind-load kind-deploy kind-bootstrap kind-down manifests
 
 build:            ## Build the Go binaries into bin/
 	go build -o bin/api ./cmd/api
@@ -42,6 +42,9 @@ ingest-all: build ## Full load: CVE list, every enabled distro, then aggregate
 
 ingest-cve: build
 	./bin/ingest cve
+
+ingest-kev: build ## Load CISA's catalog of Known Exploited Vulnerabilities (no rebuild needed)
+	./bin/ingest kev
 
 ingest-advisories: build
 	./bin/ingest advisories $(DISTROS)

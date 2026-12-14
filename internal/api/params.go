@@ -28,7 +28,15 @@ type params struct {
 	// Derived includes the fix dates vulnviz derived itself for feeds that
 	// publish none (fix_times). When false those fixes count as undated.
 	Derived bool
+	// KEV keeps only the CVEs in CISA's catalog of Known Exploited
+	// Vulnerabilities (the kev table), in every figure.
+	KEV bool
 }
+
+// kevOnly is the predicate that keeps a fact, of a package or of a CVE, whose
+// CVE is in CISA's catalog. The catalog is read as it stands, so a CVE CISA
+// has just listed needs no rebuild of the facts to count.
+const kevOnly = "cve_id IN (SELECT cve_id FROM kev)"
 
 func parseMonth(s string, end bool) (time.Time, error) {
 	for _, layout := range []string{"2006-01", "2006-01-02"} {
@@ -105,6 +113,13 @@ func parseParams(r *http.Request) (params, error) {
 		p.Derived = false
 	default:
 		return p, fmt.Errorf("derived must be true or false")
+	}
+	switch q.Get("kev") {
+	case "", "false", "0":
+	case "true", "1":
+		p.KEV = true
+	default:
+		return p, fmt.Errorf("kev must be true or false")
 	}
 	p.Ecosystem = strings.TrimSpace(q.Get("ecosystem"))
 	return p, nil

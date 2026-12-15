@@ -68,7 +68,7 @@ export function DistroPage({ id, f, update, distros }: { id: string; f: Filters;
         <div className="section-head"><div><h2 id="feed-h">How this feed is read</h2>
           <p>The rule that decides which of {d.name}'s fixes can be timed, and what it produced. Counts cover every CVE in the CVE list, whatever the date range.</p></div></div>
         <div className="notes"><FeedNote d={d} /></div>
-        <StatusLine />
+        <StatusLine feeds={[d]} />
       </section>
     </>
   )

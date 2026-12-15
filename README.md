@@ -32,7 +32,7 @@ The overview (`/`) compares the distributions:
 | Time to remediate by month | Median / p25 / p75 / p90 / mean days to fix per month, one line per distribution | same |
 | How long fixes take | Share of fixes that shipped before publication, within 1 day, 1 week, 30 days, 90 days, 1 year, longer | same |
 | Fixed and still open | What became of the CVEs published each month: how many are fixed and how many still open, or the same split by severity, as small multiples | `agg_affected` / same |
-| Open right now | Everything unfixed today, whenever its CVE was published: by age, by severity, and by the status the distribution gives it (Debian: no advisory planned, postponed, ignored ...; Chainguard: waiting for an upstream fix, fix not planned ...). Chainguard's statuses are each split into "Version EOL" and "Current version": whether upstream still maintains the version the unfixed package is built from (see "Version EOL or current version") | same |
+| Open right now | Everything unfixed today, whenever its CVE was published: by age, by severity, and by the status the distribution gives it (Debian: no advisory planned, postponed, ignored ...; Chainguard: waiting for an upstream fix, fix not planned ...). Chainguard's statuses are each split into "Version EOL" and "Current version": whether upstream still maintains the version the unfixed package is built from. What is unfixed in a Version EOL package is drawn at the end of each bar and is not counted as open (see "Version EOL or current version") | same |
 | Known exploited CVEs | Each distribution's record on the CVEs in CISA's Known Exploited Vulnerabilities catalog: how many are fixed and still open, how many are open past CISA's due date, when the fixes shipped against the day CISA listed the CVE and its due date, and the median days to fix (see "Known exploited CVEs") | `kev`, `fact_cve` / `fact_cve_pkg` |
 | CVEs published per month | The upstream volume everyone is working against, by severity | `agg_cves_monthly` |
 | Browse CVEs | What is behind a number: the fixes that were timed, or everything a distribution lists as affected, fixed or open, narrowed by days to fix or days open, severity, status, package or CVE ID. For example, the CVEs Debian took 90 days or more to fix, or the ones Ubuntu has had open for over a year | same |
@@ -46,14 +46,14 @@ carry over:
 
 | View | Question it answers |
 |---|---|
-| Headline figures | Median days to fix, how many fixes that rests on, how much is still open of the CVEs published in the range, and how much is open right now. Each count opens its list |
+| Headline figures | Median days to fix, how many fixes that rests on, how much is still open of the CVEs published in the range, and how much is open right now. For Chainguard the two open figures also say how many more are unfixed in versions upstream has ended, which are not counted. Each count opens its list |
 | Time to fix by severity | The median and 90th percentile for each severity side by side. Selecting a severity filters the whole page to it |
 | Time to remediate by month | The median, the middle half of each month's fixes (25th to 75th percentile) as a band, and the 90th percentile |
 | How long fixes take, fixes per month, fixed and still open | The overview's charts for this distribution alone, at full width |
 | Open right now | The backlog by age and severity, and by the status the distribution gives |
 | Known exploited CVEs | The overview's known exploited figures for this distribution, as tiles. Each count opens its list |
 | By release | Each release: what is listed, fixed and still open, the oldest open CVE, and time to fix. Selecting a release narrows the whole page to it |
-| By package | The same for each package, ranked by what is still open, with search, sorting and paging. Selecting a package, its open count or its timed fixes opens those records |
+| By package | The same for each package, ranked by what is still open, with search, sorting and paging. Selecting a package, its open count or its timed fixes opens those records. For Chainguard both tables have a "Version EOL" column: what is unfixed in a version upstream has ended, which is in none of the other counts |
 | Browse CVEs, how this feed is read | As on the overview, for this distribution |
 
 Filters (date range, distributions, severity, all CVEs or only known
@@ -71,6 +71,10 @@ Two things are measured, and the date range applies to each in its own way:
 - **Fixed and still open** follows the CVEs published in the range, wherever
   their fixes fall, and counts what a vulnerability scanner would report as
   unfixed. "Open right now" ignores the range and counts everything unfixed.
+  One thing a scanner reports is left out of both: for Chainguard, a package
+  built from a version its upstream project has ended is counted neither as
+  fixed nor as open while it is unfixed (see "Version EOL is not counted as
+  open").
 
 The unit is either the **CVE** (the default: once per distribution) or the
 **affected package** (one CVE in one package in one release, which is what a
@@ -78,7 +82,8 @@ scanner reports). For a CVE the two measurements read it differently. Time to
 fix runs to its **first** fix in any package or release. In the counts of
 fixed and open it is fixed only once **every** affected package has a fix,
 and open while any has not. So one CVE can have a timed fix and still be
-open; the lists mark those.
+open; the lists mark those. Unfixed packages left out as Version EOL take no
+part in that: a CVE fixed in every other package is fixed.
 
 Selecting a bar, column or count opens the browser on what it counted, and
 the list always totals to it. The browser's own state (list, distribution,
@@ -88,7 +93,10 @@ page-wide filters and follows the rules of the chart it was opened from: a
 list of timed fixes is placed in the date range by the month basis and CVE
 scope, a list opened from "Fixed and still open" holds CVEs published in the
 range and only what a scanner reports, and a list opened from "Open right
-now" holds everything open whatever its date.
+now" holds everything open whatever its date. What is left out as Version
+EOL is in none of those lists. It has a list of its own, "Version EOL (not
+counted as open)" in the browser's version filter, which every note that
+states such a count links to.
 
 ### Known exploited CVEs
 
@@ -111,7 +119,9 @@ federal agencies must have dealt with it. vulnviz loads the catalog
   "When the fix shipped" divides the timed fixes into those that shipped by
   the day CISA listed the CVE, those that shipped after that day but by the
   due date, and those that shipped after the due date. The third chart is the
-  median days to fix. Every segment opens its list.
+  median days to fix. Every segment opens its list. What is unfixed in a
+  Version EOL package is left out here too, and a note under the charts says
+  how much.
 - **The record browser**, where "Known exploited only" narrows any list, each
   row of a known exploited CVE carries a "KEV" mark, and the CVE card shows
   the day CISA listed it, the due date and whether CISA knows of its use in
@@ -148,7 +158,7 @@ weighs as many times as the packages it reaches.
 | Package fixes shipped (per CVE: CVEs fixed) | The timed fixes of the period. Per package the count is shown but not compared, because distributions divide software into packages differently |
 | Median days to fix; days to fix, nine in ten | The median and the 90th percentile of time to fix |
 | Fixed within 7 days, within 30 days | The share of those fixes that shipped that soon after publication, or before it |
-| Period's affected packages fixed (per CVE: period's CVEs fixed in every package) | Of what a scanner reports for the distribution among the period's CVEs, the share that is fixed, as "Fixed and still open" counts it. Per CVE a CVE is fixed once no affected package is left unfixed |
+| Period's affected packages fixed (per CVE: period's CVEs fixed in every package) | Of what a scanner reports for the distribution among the period's CVEs, the share that is fixed, as "Fixed and still open" counts it. Per CVE a CVE is fixed once no affected package is left unfixed. A double dagger (‡) marks a figure that leaves out unfixed packages in versions upstream has ended, and a note gives how many and names the distributions for which there is no such record |
 | Known exploited: packages fixed (per CVE: known exploited CVEs fully fixed) | The same share for the period's CVEs that are in CISA's Known Exploited Vulnerabilities catalog. A note gives how many of those CVEs each feed lists, because they are few. The row is left out until a catalog is loaded |
 | Publishes when each fix shipped | "No" for a distribution whose fix dates vulnviz derives |
 | Gives a status for open CVEs | Of everything the distribution has open now: "Yes" when all of it carries a status, "For 62%" when part does, "No" when none does or when the open list is a tracker's version match rather than the distribution's own statement (Alpine) |
@@ -294,6 +304,10 @@ catalog being brought up to date after months. On 3 December 2026 this dated
   and tracker entries marked `undetermined`, which both Grype and Trivy skip.
   Those appear under "Open right now" with their own status but are not
   counted as still open anywhere else.
+- **Version EOL**: an open package built from a version its upstream project
+  has ended is kept as an open fact, marked `lifecycle = 'eol'`, and left out
+  of every count of fixed and open (see "Version EOL is not counted as
+  open"). Only Chainguard's packages can be placed that way.
 - **Red Hat's open packages** come from somewhere else than its fixes. Its
   OSV feed lists shipped errata only, so what is unfixed is read from its
   CSAF VEX documents, one per CVE: every product and package a document
@@ -426,10 +440,7 @@ after the board, `go-getter-2` is another project).
 
 `ingest lifecycle` stores the answer per package in `package_lifecycle`, with
 the product, the cycle and the date upstream ended it; the rebuild copies it
-to each open fact (`lifecycle`: `eol`, `current`, or empty). A CVE takes the
-lifecycle of the packages its status comes from, the unfixed ones with the
-least settled status: one of them in a current version makes the CVE
-"current", and it is "Version EOL" only when every one of them is.
+to each open fact (`lifecycle`: `eol`, `current`, or empty).
 
 On 10 December 2026 that placed 87% of Chainguard's 80,329 unfixed packages:
 46,651 in a version upstream has ended, 23,565 in a current one, and 10,113
@@ -438,13 +449,54 @@ list, such as the Datadog agent, Kayenta, StarRocks and Tekton). The two main
 statuses split very differently. Of the packages marked "fix not planned",
 87% are in an ended version and under 1% in a current one. Of those "waiting
 for an upstream fix", 47% are in an ended version and 42% in a current one.
-Counted by CVE, 1,984 of the 4,758 open CVEs are Version EOL, 1,660 Current
-version and 1,114 not known.
 
 This is about the package's own version, not about what it bundles: most of
 these CVEs are in a dependency built into the package, and the dependency
-has a lifecycle of its own that is not looked at. Time to fix and the counts
-of fixed and open are not changed by any of it.
+has a lifecycle of its own that is not looked at.
+
+### Version EOL is not counted as open
+
+No upstream fix will come for a version its project has ended; the remedy is
+a newer version of the package. So an unfixed package that is Version EOL is
+**left out of every count of fixed and open**: "Fixed and still open", "Open
+right now", the known exploited figures, the release and package tables, the
+headline tiles and the report. It is neither fixed nor open there, and the
+totals those shares are taken of do not include it. Version not known still
+counts as open: nothing is left out on a guess.
+
+Only what is unfixed is left out. A package that has a fix counts as fixed
+whatever has become of its version since, so every fixed count, and time to
+fix, is as it was.
+
+A CVE follows its packages. With the Version EOL ones left out it is open
+while any other package is unfixed, and fixed once every other package has a
+fix. A CVE that is unfixed only in ended versions and fixed nowhere is itself
+left out. Among the packages that count, the CVE's status and lifecycle come
+from the ones with the least settled status, and one of those in a current
+version makes it "Current version".
+
+On 15 December 2026 this left out 46,651 of Chainguard's 80,329 unfixed
+packages, so 33,678 count as open, while the 98,369 fixed packages in ended
+versions all still count as fixed. Of the 4,758 CVEs with an unfixed package,
+2,839 count as open (1,682 Current version, 1,157 not known), 1,118 count as
+fixed because every package in a maintained or unplaced version has a fix,
+and 801 are left out.
+
+What is left out is not hidden. Every chart and table that leaves something
+out marks the distribution with a double dagger (‡) and states the number,
+which opens the list; the status chart still draws the Version EOL part of
+each bar, last and labelled as not counted; the release and package tables
+give it a column; and the record browser lists it under "Version EOL (not
+counted as open)". Time to fix is not changed by any of this: it is measured
+on fixes that shipped, whatever version they shipped in.
+
+The rule applies where vulnviz has a record of upstream lifecycles, which is
+Chainguard alone (the feed with a `lifecycle` block in
+`configs/sources.yaml`; nothing names the distribution). For every other
+distribution each unfixed package counts as open, including the ones a
+distribution itself marks as end of life or out of support (Red Hat, Debian,
+Ubuntu's ended releases). Read a comparison of open counts with that in
+mind; the report says so in a note whenever it applies.
 
 Alpine says nothing itself. Every package its security tracker matches is
 stored as `detected`: found by a match, assessed by nobody.
@@ -485,8 +537,8 @@ Other conventions:
   how much it leaves unfixed. That is what "Fixed and still open" and "Open
   right now" are for, and why they sit beside it.
 - **Open right now** is everything unfixed as of the last rebuild, whenever
-  its CVE was published. Days open run from the CVE's publication to that
-  rebuild.
+  its CVE was published, less what is left out as Version EOL. Days open run
+  from the CVE's publication to that rebuild.
 - **Status of an open CVE** is what the distribution itself says about it (see
   "Why a CVE is still open"), or nothing. In CVE mode a CVE open in several
   releases or packages is shown under the least settled status a scanner
@@ -583,7 +635,7 @@ kubectl -n vulnviz logs -f job/vulnviz-ingest-bootstrap
 
 The base kustomization creates:
 
-- `vulnviz-db` StatefulSet (Chainguard PostgreSQL, 40 Gi PVC) and headless Service
+- `vulnviz-db` StatefulSet (Chainguard PostgreSQL, 40 Gi PVC, 1 Gi of shared memory for parallel queries) and headless Service
 - `vulnviz-api` Deployment (2 replicas, `/readyz` pings the database, applies migrations on start)
 - `vulnviz-web` Deployment (nginx serving the SPA, proxying `/api/` to the API Service) and an Ingress
 - `vulnviz-ingest-bootstrap` Job (full load) and two CronJobs: a daily full reload at 03:30 and a six-hourly incremental sync for feeds with an index
@@ -621,6 +673,23 @@ until it is loaded: run `ingest kev` once after deploying, or let the daily
 reload do it. Until then the known exploited section says the catalog is not
 loaded, the filter selects nothing and the report has no known exploited row.
 The daily job must be able to reach www.cisa.gov.
+Migration `0013` adds the counts of what is left out as Version EOL, and the
+API and the ingest image must be upgraded together because the rule is in
+the rebuild. The stored tables keep the old counts until they are rebuilt:
+run `ingest aggregate` once after deploying (a few minutes, no download), or
+let the next ingest run do it. Until then Chainguard's figures are a mix:
+what is read from the stored tables (the monthly counts, every figure per
+CVE) follows the old rule and what is computed from the package facts
+follows the new one, so some counts and the lists behind them disagree.
+
+PostgreSQL needs more shared memory than a container's default 64 MB of
+`/dev/shm`. Counting per package, one page of the dashboard runs several
+parallel queries at once and they use about 80 MB between them; with less,
+PostgreSQL fails some with "could not resize shared memory segment ... No
+space left on device" and those charts get a 500. The StatefulSet therefore
+mounts an in-memory volume there (1 Gi; 512 Mi in the kind overlay, to fit
+its smaller memory limit), the Compose file sets `shm_size` and `make db-up`
+passes `--shm-size`. Applying the StatefulSet change restarts the database pod.
 
 All pods run as non-root with a read-only root filesystem and dropped
 capabilities; the namespace enforces the `restricted` Pod Security Standard.
@@ -645,19 +714,19 @@ fix `basis` (`fix_month` (default) | `cve_month`) and `scope` (`recent`
 
 | Endpoint | Returns |
 |---|---|
-| `GET /api/v1/distros` | distributions with rules, counts and last ingest |
+| `GET /api/v1/distros` | distributions with rules, counts and last ingest. `open_cves` and `open_packages` leave out what is unfixed in a version upstream has ended, which is counted in `set_aside_cves` and `set_aside_packages` |
 | `GET /api/v1/fixes/monthly` | `{distro, month, severity, fixes}`: timed fixes per month |
 | `GET /api/v1/mttr/monthly` | `{distro, month, severity, n, before_publication, median, mean, p25, p75, p90}`. `n` counts every timed fix, `before_publication` of them shipped before the CVE was published, and the statistics describe the rest |
 | `GET /api/v1/mttr/summary` | the same without month, for the whole range, per severity and for all of them |
 | `GET /api/v1/mttr/distribution` | timed fixes per distribution in buckets of days, each with `min_days`/`max_days` |
-| `GET /api/v1/affected/monthly` | `{distro, month, severity, fixed, open}` by month of CVE publication, counting what a scanner reports. Ignores `basis` and `scope` |
-| `GET /api/v1/backlog` | what is open now, whatever its CVE's date: per distribution × severity × age bucket × `state` × `lifecycle` (`eol`, `current`, or empty where it is not known), each with `min_days`/`max_days` and `reported` (false for statuses a scanner does not report). Ignores `from`/`to`, `basis` and `scope` |
-| `GET /api/v1/breakdown` | one distribution (`distros` must name exactly one) split `by=release` (default) or `by=package`: `{rows, total, limit, offset}` with `{key, affected, fixed, open, oldest_open_days, fixes, before_publication, median, p90}` per row |
+| `GET /api/v1/affected/monthly` | `{distro, month, severity, fixed, open, set_aside}` by month of CVE publication, counting what a scanner reports. `set_aside` is what is unfixed in a version upstream has ended: it is in neither `fixed` nor `open`. Ignores `basis` and `scope` |
+| `GET /api/v1/backlog` | what is unfixed now, whatever its CVE's date: per distribution × severity × age bucket × `state` × `lifecycle` (`eol`, `current`, or empty where it is not known), each with `min_days`/`max_days`, `reported` (false for statuses a scanner does not report) and `set_aside` (true for rows that are not counted as open: the reported ones whose `lifecycle` is `eol`). Ignores `from`/`to`, `basis` and `scope` |
+| `GET /api/v1/breakdown` | one distribution (`distros` must name exactly one) split `by=release` (default) or `by=package`: `{rows, total, limit, offset}` with `{key, affected, fixed, open, set_aside, oldest_open_days, fixes, before_publication, median, p90}` per row. `set_aside` is not part of `affected` |
 | `GET /api/v1/cves/monthly` | CVEs published per month by severity |
-| `GET /api/v1/kev` | the known exploited CVEs per distribution, whether or not `kev` is set: `{catalog, rows}`. `catalog` is the edition loaded (`version`, `released`, `entries`, `loaded_at`), or null when none is. Each row has `listed`, `fixed`, `open` and `open_past_due` (what a scanner reports for the known exploited CVEs published in the range; past due as of the last refresh), then `timed`, `by_listing`, `listing_to_due`, `after_due` and `median` (time to fix under `basis` and `scope`; the three in the middle divide `timed` by when the fix shipped against CISA's dates) |
-| `GET /api/v1/records` | one page of what is behind the charts: `{rows, total, limit, offset}`. A row has `kev: true` when its CVE is in the catalog |
+| `GET /api/v1/kev` | the known exploited CVEs per distribution, whether or not `kev` is set: `{catalog, rows}`. `catalog` is the edition loaded (`version`, `released`, `entries`, `loaded_at`), or null when none is. Each row has `listed`, `fixed`, `open` and `open_past_due` (what a scanner reports for the known exploited CVEs published in the range; past due as of the last refresh), `set_aside` (unfixed in a version upstream has ended, and in none of those four), then `timed`, `by_listing`, `listing_to_due`, `after_due` and `median` (time to fix under `basis` and `scope`; the three in the middle divide `timed` by when the fix shipped against CISA's dates) |
+| `GET /api/v1/records` | one page of what is behind the charts: `{rows, total, limit, offset}`. A row has `kev: true` when its CVE is in the catalog, and `set_aside: true` when it is not counted as open |
 | `GET /api/v1/ecosystems?distro=` | releases/ecosystems with the number of affected packages |
-| `GET /api/v1/cve/{id}` | CVE detail with `packages`: every package each distribution lists as affected, its `status`, `fix_time`, `days` and `state`; an unfixed package whose version could be placed also has `lifecycle`, `upstream` ("Go 1.24"), `upstream_eol_from` and `lifecycle_source`. `kev` is true for a known exploited CVE, and one in the loaded catalog also has `kev_added`, `kev_due`, `kev_name` and `kev_ransomware` |
+| `GET /api/v1/cve/{id}` | CVE detail with `packages`: every package each distribution lists as affected, its `status`, `fix_time`, `days` and `state`; an unfixed package whose version could be placed also has `lifecycle`, `upstream` ("Go 1.24"), `upstream_eol_from` and `lifecycle_source`, and `set_aside: true` when it is not counted as open. `kev` is true for a known exploited CVE, and one in the loaded catalog also has `kev_added`, `kev_due`, `kev_name` and `kev_ransomware` |
 | `GET /api/v1/report` | a comparison report as the page previews it: `{title, subtitle, filename, distros, leads, no_lead, measures, notes}`. Takes its own parameters, below |
 | `GET /api/v1/report.pdf` | the same report as a one-page A4 PDF |
 | `GET /api/v1/status` | dataset counts and recent ingest runs |
@@ -673,7 +742,7 @@ fix `basis` (`fix_month` (default) | `cve_month`) and `scope` (`recent`
 | `min_days`, `max_days` | days from the CVE's publication to the fix (negative when the fix came first), or to the last rebuild when open; `min_days` is inclusive, `max_days` exclusive. A fix with no date never matches |
 | `undated` | `true` for fixes with no date; `fixed` only |
 | `state` | `open` only: one status (`unanalysed`, `undetermined`, `detected`, `confirmed`, `pending-upstream`, `no-dsa`, `postponed`, `no-fix-planned`, `ignored`, `end-of-life`, `unimportant`), or `none` for no status |
-| `lifecycle` | `open` only: `eol` (upstream has ended the version the package is built from), `current` (upstream still maintains it) or `unknown` |
+| `lifecycle` | `open` only: `eol` (upstream has ended the version the package is built from), `current` (upstream still maintains it) or `unknown`. `fixed`, `open` and `all` lists leave out what is unfixed in an ended version, as the charts do; `status=open&lifecycle=eol` is the list of exactly those |
 | `kev_when` | known exploited CVEs on one side of CISA's dates, as `/api/v1/kev` counts them. For `timed`: `by_listing` (the fix shipped by the day CISA listed the CVE), `listing_to_due` (after that day, by the due date) or `after_due`. For `open`: `past_due` (the due date had passed at the last refresh) or `not_due` |
 | `month` | one `YYYY-MM`: on the month basis for `timed`, of CVE publication otherwise |
 | `package` | one package, by its exact name |
@@ -692,9 +761,11 @@ how the dashboard's bars open their lists.
 
 `/api/v1/breakdown` takes the shared parameters plus `by`, `q` (part of a
 release or package name), `sort` (`affected` (default), `fixed`, `open`,
-`oldest`, `fixes`, `median`, `p90` or `name`), `order`, `limit` (default 25,
-at most 200) and `offset`. `affected`, `fixed` and `open` count what a scanner
-reports for the CVEs published in the range; `fixes`, `before_publication`,
+`set_aside`, `oldest`, `fixes`, `median`, `p90` or `name`), `order`, `limit`
+(default 25, at most 200) and `offset`. `affected`, `fixed` and `open` count
+what a scanner reports for the CVEs published in the range, less what is
+unfixed in a version upstream has ended, which `set_aside` counts (a row with
+nothing else is still returned); `fixes`, `before_publication`,
 `median` and `p90` are time to fix under `basis` and `scope`. A row's figures
 are the ones the other endpoints return with that release as `ecosystem`, or
 the totals `/records` returns with that `package`. The whole breakdown is
@@ -711,9 +782,13 @@ where `unit` defaults to `package` here and `unit=cve` counts CVEs, and
 `basis`, `scope` and `ecosystem` are refused: a report always reads fixes
 shipped in the period for CVEs published in it. In the JSON, `distros[0]` is
 the focus, each row of `measures` has one cell per distribution in that order
-with `text`, `value`, `best` and `derived`, and `leads` holds the headlines
-(`measure`, `value`, `label`, `versus`, `derived`), or is empty with `no_lead`
-saying why. The PDF is written by `internal/pdf` with the standard Helvetica
+with `text`, `value`, `best`, `derived` and `set_aside` (the figure leaves out
+unfixed packages in versions upstream has ended), and `leads` holds the headlines
+(`measure`, `value`, `label`, `versus`, `derived`, `set_aside`), or is empty
+with `no_lead` saying why. A distribution with such a record has
+`lifecycle_source`, and `set_aside`, `set_aside_now` and `kev_set_aside` say
+how much was left out of the period, of the open backlog and of the known
+exploited row. The PDF is written by `internal/pdf` with the standard Helvetica
 fonts, so nothing is embedded and it is a few kilobytes:
 
 ```
@@ -724,12 +799,19 @@ Responses are cached in memory until the next successful ingest run.
 
 ## Design notes
 
+- The colour scheme is Chainguard's, taken from the stylesheets of
+  chainguard.dev and its docs: a pale violet page with white cards, its ink
+  for text (and that ink at 70% and 55% for the quieter text), and its violet
+  (`#6226fb`; `#9d7af6` on dark) for whatever is selected, linked or focused.
+  Dark mode is its dark theme, not an inversion. Every colour is a custom
+  property at the top of `web/src/styles.css`; the PDF report repeats the
+  light values in `internal/api/report_pdf.go`, so change the two together.
 - Series colour follows the distribution, never its position in the filter:
-  Chainguard blue, Ubuntu orange, Debian aqua, Red Hat yellow, Echo magenta,
-  Docker Hardened Images red.
+  Chainguard violet (its own), Ubuntu orange, Debian aqua, Red Hat yellow,
+  Echo magenta, Docker Hardened Images red.
   The order is the one validated for colour-vision-deficiency safety in both
-  themes; severity uses a single-hue ordinal ramp so it never competes with
-  distribution identity.
+  themes; severity uses a single-hue ordinal ramp, in steps of the same
+  violet, so it never competes with distribution identity.
 - Marks are thin (≤24 px bars, 2 px lines), neighbours are separated by a
   2 px surface gap rather than strokes, and every chart has a legend, a
   tooltip listing every series at the hovered X, and a table view.
@@ -737,17 +819,26 @@ Responses are cached in memory until the next successful ingest run.
   mark is always the worse outcome (in dark mode, the brighter one).
   "Current version" against "Version EOL" is drawn the same way: the darker
   mark is the open CVE in a version upstream still maintains, and what
-  cannot be placed is the ramp's neutral grey. The known exploited charts
+  cannot be placed is the ramp's neutral grey. The Version EOL part is not
+  counted as open, so it is drawn last in each bar, its legend entry says so,
+  and the totals under the chart give the counted figure first. The known exploited charts
   use three steps of it, again from the better outcome to the worse: fixed,
   open, open past the due date; and fixed by the listing day, by the due
   date, after it. They are stacked counts, not shares, so a bar's length
   shows how few CVEs it rests on.
 - The known exploited catalog is joined when a figure is asked for
-  (`cve_id IN (SELECT cve_id FROM kev)`); no fact or aggregate table carries
-  a copy. The catalog changes several times a week and a rebuild takes
-  minutes, so this keeps a new edition to a one-second load. The mark on a
-  CVE is the one colour outside the chart palettes, the error red, and it
-  always carries its label ("KEV", "Known exploited").
+  (`cve_id = ANY(ARRAY(SELECT cve_id FROM kev))`); no fact or aggregate table
+  carries a copy. The catalog changes several times a week and a rebuild
+  takes minutes, so this keeps a new edition to a one-second load. The test
+  is against an array, not `cve_id IN (SELECT ...)`, on purpose: about one
+  package fact in two hundred belongs to a catalog CVE, but PostgreSQL plans
+  the subquery as a join, expects twenty times as many and reads the whole
+  package table (seconds per figure, and enough parallel work on a small
+  database to fail other queries with "could not resize shared memory
+  segment"). The array is looked up through the index on `cve_id` in
+  milliseconds. The mark on a CVE is the one colour outside the chart
+  palettes, the error red, and it always carries its label ("KEV", "Known
+  exploited").
 - A distribution's own page shows one series, so it can show spread: its
   monthly chart draws the median over a band for the middle half of the fixes,
   with the 90th percentile as a neutral line, instead of one line per
@@ -757,6 +848,12 @@ Responses are cached in memory until the next successful ingest run.
   rows, so the default views are cheap; per-package time to fix and
   release-filtered views are computed from the facts and take a second or two
   the first time.
+- What is left out as Version EOL is decided by two predicates the rebuild
+  and the API share (`facts.CountedSQL` and `facts.SetAsideSQL`), which read
+  a package row and a CVE row alike. The rebuild stores the left-out counts
+  beside the others (`agg_affected.set_aside`, `agg_distro.set_aside_*`), so
+  a figure and the list behind it cannot disagree, and there is no switch:
+  the count left out is always stated and always opens its list.
 - The pages are client-side routes (`/`, `/distro/<id>` and `/report`); nginx
   serves the app for any path that is not a file.
 - The report's headlines follow the figures. A measure is put forward for a
@@ -805,6 +902,17 @@ Responses are cached in memory until the next successful ingest run.
   ended, and the other way round. endoflife.date is maintained by volunteers
   and can lag or differ from the date a vendor uses; about one unfixed
   package in eight cannot be placed at all.
+- Leaving Version EOL out of the open counts makes Chainguard's open figures
+  rest on that reading, and it is applied to Chainguard only, because no
+  other feed can be placed against upstream lifecycles. It removes 58% of
+  Chainguard's unfixed packages from the open count (46,651 of 80,329 on 15
+  December 2026) and counts 1,118 CVEs as fixed that are unfixed only in
+  ended versions. The other distributions get no such allowance: Red Hat's
+  "Out of support scope" and "End of life" packages, Debian's end-of-life
+  ones and Ubuntu's ended releases all count as open. So a comparison of open
+  counts or of the share fixed favours Chainguard by that much, and a
+  customer still running an ended version is still exposed. The pages mark
+  every such figure with ‡ and state what was left out.
 - Alpine's open list is a match on package versions by its security tracker,
   not a list Alpine publishes, so it does not compare like for like with the
   lists Debian, Red Hat and the others state themselves. It is likely to be

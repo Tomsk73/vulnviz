@@ -8,7 +8,7 @@ import { Section } from './Section'
 import { HBars } from '../charts/HBars'
 import { Legend } from '../charts/Legend'
 import { DataTable } from '../charts/DataTable'
-import { MatchedNote, matchedDistros, matchedSign } from './Derived'
+import { MatchedNote, SetAsideNote, matchedDistros, matchedSign, setAsideSign, setsAside } from './Derived'
 import { LifecycleNote, OpenStatusChart, hasLifecycle } from './OpenStatusChart'
 
 const ageColors = ['var(--sev-low)', 'var(--sev-medium)', 'var(--sev-high)', 'var(--sev-critical)']
@@ -21,19 +21,23 @@ export function BacklogSection({ f, distros, selected, onDrill }: { f: Filters; 
   const p = apiParams(f, selected)
   const params = { distros: p.distros, severity: p.severity, ecosystem: p.ecosystem, unit: p.unit, kev: p.kev }
   const { data, loading, error } = useGet<{ rows: OpenRow[] }>('/api/v1/backlog', params)
-  const rows = data?.rows ?? []
+  const all = data?.rows ?? []
+  // What is unfixed in a version upstream has ended is not open: it is left out of the bars and stated under them.
+  const rows = useMemo(() => (data?.rows ?? []).filter(r => !r.set_aside), [data])
+  const aside = distros.filter(d => selected.includes(d.id)).map(d => ({ d, n: all.filter(r => r.distro === d.id && r.set_aside).reduce((s, r) => s + r.n, 0) })).filter(a => a.n > 0)
+  const leftOut = (id: string) => aside.some(a => a.d.id === id)
   // A feed that only lists what has been fixed has no open state to show.
-  const present = selected.filter(id => rows.some(r => r.distro === id))
+  const present = selected.filter(id => all.some(r => r.distro === id))
   const absent = selected.filter(id => !present.includes(id)).map(id => distros.find(d => d.id === id)?.name ?? id)
   // An open list that a tracker matched by version, and the distribution does not state, is marked as such.
   const matched = matchedDistros(distros, present)
   const isMatched = (id: string) => matched.some(d => d.id === id)
-  const names = present.map(id => (distros.find(d => d.id === id)?.name ?? id) + (isMatched(id) ? matchedSign : ''))
+  const names = present.map(id => (distros.find(d => d.id === id)?.name ?? id) + (isMatched(id) ? matchedSign : '') + (leftOut(id) ? setAsideSign : ''))
   const ages = useMemo(() => {
     const seen: OpenRow[] = []
-    for (const r of data?.rows ?? []) seen[r.order] = r
+    for (const r of rows) seen[r.order] = r
     return seen.map((r, i) => ({ name: r?.age, order: i, range: r && bucketRange(r) })).filter(x => x.name)
-  }, [data])
+  }, [rows])
   const byAge = ages.map(a => ({
     key: String(a.order), label: a.name, color: ageColors[a.order] ?? 'var(--sev-unknown)',
     values: present.map(id => rows.filter(r => r.distro === id && r.order === a.order).reduce((s, r) => s + r.n, 0)),
@@ -46,8 +50,9 @@ export function BacklogSection({ f, distros, selected, onDrill }: { f: Filters; 
   // Only some distributions say why a CVE is still open. Each of those gets
   // a chart of its own statuses, in its own colour. A matched list has one
   // status, and it is the tracker's, not the distribution's.
-  const byStatus = present.filter(id => !isMatched(id) && rows.some(r => r.distro === id && r.state !== ''))
-    .flatMap(id => distros.filter(d => d.id === id)).map(d => ({ d, rows: rows.filter(r => r.distro === d.id) }))
+  // Its chart shows what is set aside too, apart from what counts.
+  const byStatus = present.filter(id => !isMatched(id) && all.some(r => r.distro === id && r.state !== ''))
+    .flatMap(id => distros.filter(d => d.id === id)).map(d => ({ d, rows: all.filter(r => r.distro === d.id) }))
   // Some of those can also say whether upstream still maintains the version each open package is built from.
   const split = byStatus.map(s => s.d).filter(hasLifecycle)
   const anySplit = distros.some(d => present.includes(d.id) && hasLifecycle(d))
@@ -57,17 +62,18 @@ export function BacklogSection({ f, distros, selected, onDrill }: { f: Filters; 
   const unreportedCount = rows.filter(r => !r.reported).reduce((s, r) => s + r.n, 0)
   const byCve = f.unit === 'cve'
   const what = byCve ? 'CVEs' : 'packages'
-  const tableRows = rows.map(r => ({
+  const tableRows = all.map(r => ({
     distro: distros.find(d => d.id === r.distro)?.name ?? r.distro, severity: severityLabel[r.severity], age: r.age,
     state: r.state ? openStateLabel[r.state] : '–', version: hasLifecycle(distros.find(d => d.id === r.distro)) ? lifecycleLabel[lifecycleKey(r.lifecycle)] : '–',
-    reported: r.reported ? 'yes' : 'no', n: r.n,
+    reported: r.reported ? 'yes' : 'no', counted: r.reported && !r.set_aside ? 'yes' : 'no', n: r.n,
   }))
 
   return (
     <Section id="backlog" title={`Open right now: ${byCve ? 'CVEs' : 'affected packages'} with no fix`}
       lede={`Everything each distribution lists as affected with no fixed version as of the last refresh, whenever the CVE was published: the date range above does not apply here. ${byCve ? 'A CVE is open while any of its affected packages is.' : 'A package counts once per release.'} Age is counted from the CVE's publication.`}
-      table={<DataTable caption={`Open ${what}`} rows={tableRows} columns={[{ key: 'distro', label: 'Distribution' }, { key: 'severity', label: 'Severity' }, { key: 'age', label: 'Age' }, { key: 'state', label: 'Status' },
-        ...(anySplit ? [{ key: 'version', label: 'Upstream version' }] : []), { key: 'reported', label: 'Reported by scanners' }, { key: 'n', label: `Open ${what}`, num: true, format: v => int(v as number) }]} />}>
+      table={<DataTable caption={`${what[0].toUpperCase() + what.slice(1)} with no fix`} rows={tableRows} columns={[{ key: 'distro', label: 'Distribution' }, { key: 'severity', label: 'Severity' }, { key: 'age', label: 'Age' }, { key: 'state', label: 'Status' },
+        ...(anySplit ? [{ key: 'version', label: 'Upstream version' }] : []), { key: 'reported', label: 'Reported by scanners' }, { key: 'counted', label: 'Counted as open' },
+        { key: 'n', label: `${what[0].toUpperCase() + what.slice(1)} with no fix`, num: true, format: v => int(v as number) }]} />}>
       {error && <p className="error">Could not load the backlog: {error}</p>}
       {absent.length > 0 && !loading && <p className="chart-sub" style={{ marginBottom: 12 }}>{absent.join(', ')}: the feed lists shipped fixes only, so there is no open list to count.</p>}
       {unreportedCount > 0 && (
@@ -93,10 +99,12 @@ export function BacklogSection({ f, distros, selected, onDrill }: { f: Filters; 
         </div>
         {byStatus.map(s => (
           <div key={s.d.id} className={`chart${loading ? ' loading' : ''}`}>
-            <OpenStatusChart d={s.d} rows={s.rows} byCve={byCve} title={`${s.d.name}: why each one is still open`} onSelect={to => onDrill({ ...backlogList, distro: s.d.id, ...to })} />
+            <OpenStatusChart d={s.d} rows={s.rows} byCve={byCve} named onSelect={to => onDrill({ ...backlogList, distro: s.d.id, ...to })} />
           </div>
         ))}
       </div>
+      {aside.length > 0 && <SetAsideNote items={aside} byCve={byCve} others={present.some(id => !setsAside(distros.find(d => d.id === id)))}
+        onList={id => onDrill({ ...backlogList, distro: id, lifecycle: 'eol' })} />}
       {split.length > 0 && <LifecycleNote split={split} />}
       {matched.length > 0 && <MatchedNote matched={matched} />}
     </Section>

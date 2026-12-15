@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { DistroInfo, Report, useGet } from '../api'
 import { distroColor } from '../palette'
+import { SetAsideMark } from '../sections/Derived'
 
 /** What a report compares. `vs` is null until the reader chooses, and the default set stands in for it. */
 interface Options {
@@ -182,7 +183,7 @@ function Preview({ report: r }: { report: Report }) {
             {r.leads.map(l => (
               <div key={l.measure} className="tile" style={{ ['--c' as string]: distroColor(r.distros[0].id) }}>
                 <p className={`t-value${/^[\d<>]/.test(l.value) ? '' : ' words'}`}>
-                  {l.value}{l.derived && <sup className="derived-mark" title="Rests on fix dates vulnviz derived, not published by the distribution">*</sup>}
+                  {l.value}{l.derived && <sup className="derived-mark" title="Rests on fix dates vulnviz derived, not published by the distribution">*</sup>}{l.set_aside && <SetAsideMark />}
                 </p>
                 <p className="t-label">{l.label}</p>
                 <p className="t-note">{l.versus}</p>
@@ -207,7 +208,7 @@ function Preview({ report: r }: { report: Report }) {
                 <th scope="row">{m.label}</th>
                 {m.cells.map((c, i) => (
                   <td key={r.distros[i].id} className={`num${c.best ? ' best' : ''}`}>
-                    {c.text}{c.derived && <sup className="derived-mark" title="Rests on fix dates vulnviz derived, not published by the distribution">*</sup>}
+                    {c.text}{c.derived && <sup className="derived-mark" title="Rests on fix dates vulnviz derived, not published by the distribution">*</sup>}{c.set_aside && <SetAsideMark />}
                     {c.best && <span className="sr-only"> (best)</span>}
                   </td>
                 ))}

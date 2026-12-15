@@ -8,6 +8,8 @@ import (
 	"sort"
 	"strings"
 	"time"
+
+	"vulnviz/internal/facts"
 )
 
 // KEVCatalog says which edition of CISA's catalog of Known Exploited
@@ -25,7 +27,9 @@ type KEVCatalog struct {
 // known exploited CVEs published in the date range, as the fixed-and-open
 // chart counts every CVE: a CVE is fixed only once every affected package is.
 // OpenPastDue are the open ones whose due date, the one CISA sets US federal
-// agencies, had passed when the data was last refreshed.
+// agencies, had passed when the data was last refreshed. SetAside counts
+// unfixed ones that are in none of those, because the version they are in is
+// one upstream has ended (see facts.SetAsideSQL).
 //
 // The rest is time to fix as everywhere else, for those CVEs alone. Timed
 // counts the dated fixes the month basis and CVE scope place in the range (a
@@ -39,6 +43,7 @@ type KEVRow struct {
 	Fixed        int64    `json:"fixed"`
 	Open         int64    `json:"open"`
 	OpenPastDue  int64    `json:"open_past_due"`
+	SetAside     int64    `json:"set_aside"`
 	Timed        int64    `json:"timed"`
 	ByListing    int64    `json:"by_listing"`
 	ListingToDue int64    `json:"listing_to_due"`
@@ -94,18 +99,20 @@ func (s *Server) kevCatalog(ctx context.Context) (*KEVCatalog, error) {
 
 // kevCounts returns, for each distribution that lists any, what became of
 // what the known exploited CVEs published in the date range affect: the
-// Listed, Fixed, Open and OpenPastDue of a KEVRow.
+// Listed, Fixed, Open, OpenPastDue and SetAside of a KEVRow.
 func (s *Server) kevCounts(ctx context.Context, p params) ([]KEVRow, error) {
 	p.KEV = true
 	b := &argBuilder{}
-	src := unitSource(p, narrow{}, true, b)
+	// The facts with what the counts turn on worked out beside them, so that
+	// the catalog's columns cannot be mistaken for theirs.
+	src := "(SELECT u.*, " + facts.CountedSQL + " AS counts, " + facts.SetAsideSQL + " AS aside FROM " + unitSource(p, narrow{}, true, b) + " u)"
 	where := []string{"f.scanner_visible"}
 	if c, ok := severityFilter(p, b); ok {
 		where = append(where, c)
 	}
 	q := fmt.Sprintf(`
-		SELECT f.distro, count(*), count(*) FILTER (WHERE f.status = 'fixed'), count(*) FILTER (WHERE f.status = 'open'),
-		       count(*) FILTER (WHERE f.status = 'open' AND %s)
+		SELECT f.distro, count(*) FILTER (WHERE f.counts), count(*) FILTER (WHERE f.status = 'fixed'), count(*) FILTER (WHERE f.status = 'open' AND f.counts),
+		       count(*) FILTER (WHERE f.status = 'open' AND f.counts AND %s), count(*) FILTER (WHERE f.aside)
 		FROM %s f JOIN kev k ON k.cve_id = f.cve_id WHERE %s GROUP BY 1 ORDER BY 1`, kevWhen["past_due"], src, strings.Join(where, " AND "))
 	rows, err := s.db.QueryContext(ctx, q, b.args...)
 	if err != nil {
@@ -115,7 +122,7 @@ func (s *Server) kevCounts(ctx context.Context, p params) ([]KEVRow, error) {
 	out := []KEVRow{}
 	for rows.Next() {
 		var r KEVRow
-		if err := rows.Scan(&r.Distro, &r.Listed, &r.Fixed, &r.Open, &r.OpenPastDue); err != nil {
+		if err := rows.Scan(&r.Distro, &r.Listed, &r.Fixed, &r.Open, &r.OpenPastDue, &r.SetAside); err != nil {
 			return nil, err
 		}
 		out = append(out, r)

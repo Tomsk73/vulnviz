@@ -17,10 +17,16 @@ export function DistroSummary({ f, d, onDrill, derived }: { f: Filters; d: Distr
   const timed = r ? r.n - r.before_publication : 0
   const fixed = (affected.data?.rows ?? []).reduce((s, x) => s + x.fixed, 0)
   const open = (affected.data?.rows ?? []).reduce((s, x) => s + x.open, 0)
-  const openNow = (backlog.data?.rows ?? []).filter(x => x.reported).reduce((s, x) => s + x.n, 0)
+  // Unfixed in a version upstream has ended: in neither count, and said so beside each.
+  const aside = (affected.data?.rows ?? []).reduce((s, x) => s + x.set_aside, 0)
+  const openNow = (backlog.data?.rows ?? []).filter(x => x.reported && !x.set_aside).reduce((s, x) => s + x.n, 0)
+  const asideNow = (backlog.data?.rows ?? []).filter(x => x.set_aside).reduce((s, x) => s + x.n, 0)
   const unreported = (backlog.data?.rows ?? []).filter(x => !x.reported).reduce((s, x) => s + x.n, 0)
+  const ended = (n: number, to: Parameters<Drill>[0]) => n > 0 && (
+    <span className="t-more">{int(n)} more {n === 1 ? 'is' : 'are'} unfixed in versions upstream has ended, and not counted. <button type="button" className="link" onClick={() => onDrill({ status: 'open', lifecycle: 'eol', ...to })}>List those</button></span>
+  )
   // A feed that has never listed anything as open cannot: it lists shipped fixes only.
-  const fixesOnly = d.fixed_packages > 0 && d.open_packages === 0 && d.unreported_cves === 0
+  const fixesOnly = d.fixed_packages > 0 && d.open_packages === 0 && d.set_aside_packages === 0 && d.unreported_cves === 0
   const range = `${monthLabel(f.from)} to ${monthLabel(f.to)}`
   const eco = releaseOf(f)
   const what = [f.severity === 'all' ? '' : `${severityLabel[f.severity]} severity`, eco].filter(Boolean).join(', ')
@@ -54,7 +60,7 @@ export function DistroSummary({ f, d, onDrill, derived }: { f: Filters; d: Distr
           <p className="t-value">{fixesOnly ? '–' : int(open)}</p>
           <p className="t-note">
             {fixesOnly ? 'This feed lists shipped fixes only, so nothing can be counted as open.'
-              : <>{share(open, fixed + open)} of the {int(fixed + open)} {f.unit === 'cve' ? `CVEs published ${range} that it lists as affecting it` : `packages it lists as affected by CVEs published ${range}`}. {open > 0 && <button type="button" className="link" onClick={() => onDrill({ status: 'open' })}>List them</button>}</>}
+              : <>{share(open, fixed + open)} of the {int(fixed + open)} {f.unit === 'cve' ? `CVEs published ${range} that it lists as affecting it` : `packages it lists as affected by CVEs published ${range}`}. {open > 0 && <button type="button" className="link" onClick={() => onDrill({ status: 'open' })}>List them</button>}{ended(aside, {})}</>}
           </p>
         </div>
         <div className="tile" style={dim(backlog.loading)}>
@@ -62,7 +68,7 @@ export function DistroSummary({ f, d, onDrill, derived }: { f: Filters; d: Distr
           <p className="t-value">{fixesOnly ? '–' : int(openNow)}</p>
           <p className="t-note">
             {fixesOnly ? 'No open list in this feed.'
-              : <>{f.unit === 'cve' ? 'CVEs with no fix' : 'packages with no fix'}, whenever the CVE was published{unreported > 0 && <>, and {int(unreported)} more that a scanner does not report</>}. {openNow + unreported > 0 && <button type="button" className="link" onClick={() => onDrill({ status: 'open', anyDate: true, unreported: true })}>List them</button>}</>}
+              : <>{f.unit === 'cve' ? 'CVEs with no fix' : 'packages with no fix'}, whenever the CVE was published{unreported > 0 && <>, and {int(unreported)} more that a scanner does not report</>}. {openNow + unreported > 0 && <button type="button" className="link" onClick={() => onDrill({ status: 'open', anyDate: true, unreported: true })}>List them</button>}{ended(asideNow, { anyDate: true })}</>}
           </p>
         </div>
       </div>

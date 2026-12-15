@@ -11,24 +11,26 @@ import (
 	"vulnviz/internal/pdf"
 )
 
-// The dashboard's light theme, as web/src/styles.css names it.
+// The dashboard's light theme, as web/src/styles.css names it (Chainguard's
+// colours; that file says where each comes from).
 var (
-	ink   = pdf.Hex("#15201c")
-	ink2  = pdf.Hex("#4f5a56")
-	ink3  = pdf.Hex("#87908c")
-	grid  = pdf.Hex("#e3e4de")
-	axis  = pdf.Hex("#c3c6bf")
-	plane = pdf.Hex("#f5f6f3")
+	ink   = pdf.Hex("#0d161c")
+	ink2  = pdf.Hex("#565c60")
+	ink3  = pdf.Hex("#7a7e81")
+	grid  = pdf.Hex("#e5e3ea")
+	axis  = pdf.Hex("#b7babc")
+	plane = pdf.Hex("#f8f6fe")
 	// Fixed against still open: the lighter and the darker end of the severity ramp.
-	fixedColor = pdf.Hex("#86b6ef")
-	openColor  = pdf.Hex("#184f95")
+	fixedColor = pdf.Hex("#c0a8fd")
+	openColor  = pdf.Hex("#3200af")
 )
 
-// distroColors follows distroSlot in web/src/palette.ts: a distribution keeps
-// its colour in every chart, on the page and on paper.
+// distroColors follows distroSlot in web/src/palette.ts and the --s1 to --s8
+// of the stylesheet: a distribution keeps its colour in every chart, on the
+// page and on paper.
 var distroColors = map[string]pdf.Color{
-	"chainguard": pdf.Hex("#2a78d6"), "ubuntu": pdf.Hex("#eb6834"), "debian": pdf.Hex("#1baf7a"), "redhat": pdf.Hex("#eda100"),
-	"echo": pdf.Hex("#e87ba4"), "alpine": pdf.Hex("#008300"), "wolfi": pdf.Hex("#6250d6"), "dhi": pdf.Hex("#e34948"),
+	"chainguard": pdf.Hex("#6226fb"), "ubuntu": pdf.Hex("#eb6834"), "debian": pdf.Hex("#1baf7a"), "redhat": pdf.Hex("#eda100"),
+	"echo": pdf.Hex("#e87ba4"), "alpine": pdf.Hex("#008300"), "wolfi": pdf.Hex("#2a78d6"), "dhi": pdf.Hex("#e34948"),
 }
 
 func distroColor(id string) pdf.Color {
@@ -158,11 +160,9 @@ func (s *sheet) leads(r *Report) {
 	boxes := make([]box, len(r.Leads))
 	height := 0.0
 	for i, l := range r.Leads {
-		// The star of the table, where the figure rests on derived fix dates.
-		value := l.Value
-		if l.Derived {
-			value += "*"
-		}
+		// The marks of the table: the figure rests on derived fix dates, or on
+		// counts that leave out what was set aside.
+		value := l.Value + marks(l.Derived, l.SetAside)
 		// A figure is set large; a headline in words smaller, however wide the box.
 		b := box{size: 12.5, lh: 15}
 		if value[0] >= '0' && value[0] <= '9' && pdf.Width(value, pdf.Bold, 21) <= bw-2*pad {
@@ -349,7 +349,8 @@ func (s *sheet) charts(r *Report) {
 		if i == 0 {
 			f = pdf.Bold
 		}
-		s.page.Text(barX+barMax+5, baseline(y, rowH-4, 8.5), shareText(share)+" fixed", f, 8.5, ink)
+		// The table's mark, where unfixed packages in ended versions are in neither part.
+		s.page.Text(barX+barMax+5, baseline(y, rowH-4, 8.5), shareText(share)+" fixed"+marks(false, d.SetAside > 0), f, 8.5, ink)
 	}
 	s.y = y0 + rows*rowH + s.gap(14, 10)
 }
@@ -409,10 +410,7 @@ func (s *sheet) table(r *Report) {
 	for _, m := range r.Measures {
 		s.page.Text(marginX, baseline(s.y, rowH, 8.5), m.Label, pdf.Regular, 8.5, ink)
 		for i, c := range m.Cells {
-			text, f, col := c.Text, pdf.Regular, ink2
-			if c.Derived {
-				text += "*"
-			}
+			text, f, col := c.Text+marks(c.Derived, c.SetAside), pdf.Regular, ink2
 			if c.Best {
 				f, col = pdf.Bold, ink
 			}

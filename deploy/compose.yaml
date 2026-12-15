@@ -8,6 +8,9 @@ services:
       POSTGRES_PASSWORD: vulnviz
       POSTGRES_DB: vulnviz
     command: ["-c", "shared_buffers=1GB", "-c", "work_mem=128MB", "-c", "maintenance_work_mem=512MB", "-c", "max_wal_size=4GB"]
+    # Parallel queries share their state in /dev/shm; Docker's default of 64 MB
+    # is too little for a page of the dashboard (see deploy/k8s/base/postgres.yaml).
+    shm_size: 1gb
     volumes: [pgdata:/var/lib/postgresql/data]
     healthcheck:
       test: ["CMD", "pg_isready", "-U", "vulnviz"]

@@ -9,6 +9,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"vulnviz/internal/facts"
 )
 
 const (
@@ -32,14 +34,15 @@ type breakdownParams struct {
 // orders by the fixes timed after publication, the count the statistics rest
 // on.
 var breakdownSorts = map[string]func(r *BreakdownRow) *float64{
-	"name":     nil,
-	"affected": func(r *BreakdownRow) *float64 { return count(r.Affected) },
-	"fixed":    func(r *BreakdownRow) *float64 { return count(r.Fixed) },
-	"open":     func(r *BreakdownRow) *float64 { return count(r.Open) },
-	"oldest":   func(r *BreakdownRow) *float64 { return r.OldestOpen },
-	"fixes":    func(r *BreakdownRow) *float64 { return count(r.Fixes - r.Before) },
-	"median":   func(r *BreakdownRow) *float64 { return r.Median },
-	"p90":      func(r *BreakdownRow) *float64 { return r.P90 },
+	"name":      nil,
+	"affected":  func(r *BreakdownRow) *float64 { return count(r.Affected) },
+	"fixed":     func(r *BreakdownRow) *float64 { return count(r.Fixed) },
+	"open":      func(r *BreakdownRow) *float64 { return count(r.Open) },
+	"set_aside": func(r *BreakdownRow) *float64 { return count(r.SetAside) },
+	"oldest":    func(r *BreakdownRow) *float64 { return r.OldestOpen },
+	"fixes":     func(r *BreakdownRow) *float64 { return count(r.Fixes - r.Before) },
+	"median":    func(r *BreakdownRow) *float64 { return r.Median },
+	"p90":       func(r *BreakdownRow) *float64 { return r.P90 },
 }
 
 func count(n int64) *float64 { v := float64(n); return &v }
@@ -90,16 +93,19 @@ func parseBreakdownParams(r *http.Request) (breakdownParams, error) {
 //
 // Affected, Fixed and Open count what a scanner reports for the CVEs
 // published in the date range, as the fixed-and-open chart does, and
-// OldestOpen is the age in days of the oldest of the open ones. Fixes,
-// Before, Median and P90 are time to fix as everywhere else: Fixes counts the
-// timed fixes the month basis and CVE scope place in the range, Before those
-// that shipped before the CVE was published, and the statistics describe the
+// OldestOpen is the age in days of the oldest of the open ones. SetAside
+// counts what is unfixed but in none of those three, because the version it
+// is in is one upstream has ended (see facts.SetAsideSQL). Fixes, Before,
+// Median and P90 are time to fix as everywhere else: Fixes counts the timed
+// fixes the month basis and CVE scope place in the range, Before those that
+// shipped before the CVE was published, and the statistics describe the
 // rest.
 type BreakdownRow struct {
 	Key        string   `json:"key"`
 	Affected   int64    `json:"affected"`
 	Fixed      int64    `json:"fixed"`
 	Open       int64    `json:"open"`
+	SetAside   int64    `json:"set_aside"`
 	OldestOpen *float64 `json:"oldest_open_days"`
 	Fixes      int64    `json:"fixes"`
 	Before     int64    `json:"before_publication"`
@@ -169,17 +175,24 @@ func breakdownQuery(p params, by string) (string, []any) {
 	// The units are read twice, for the counts and for the statistics. A
 	// package is a row of the table, so each reading can use its own index; a
 	// CVE has to be rolled up first, and that is done once.
+	//
+	// seen says the unit is in the counts of fixed and open, open_seen that it
+	// is open there, and aside that it is unfixed and set aside. A CVE follows
+	// its packages as facts.RollupCols has it: one that counts and is unfixed
+	// makes it open, and it is set aside only when no package of it counts.
+	open := "(status = 'open' AND " + facts.CountedSQL + ")"
 	var units, materialized string
 	if p.Unit == "package" {
 		materialized = "NOT MATERIALIZED"
-		units = `SELECT ` + key + ` AS key, cve_published, scanner_visible AS seen, (status = 'open' AND scanner_visible) AS open_seen,
-		                days AS age, fix_time, days
+		units = `SELECT ` + key + ` AS key, cve_published, ` + facts.CountedSQL + ` AS seen, ` + open + ` AS open_seen,
+		                ` + facts.SetAsideSQL + ` AS aside, days AS age, fix_time, days
 		         FROM ` + pkgFacts(p) + ` WHERE ` + cond
 	} else {
 		materialized = "MATERIALIZED"
-		units = `SELECT ` + key + ` AS key, min(cve_published) AS cve_published, bool_or(scanner_visible) AS seen,
-		                bool_or(status = 'open' AND scanner_visible) AS open_seen,
-		                max(days) FILTER (WHERE status = 'open' AND scanner_visible) AS age,
+		units = `SELECT ` + key + ` AS key, min(cve_published) AS cve_published, bool_or(` + facts.CountedSQL + `) AS seen,
+		                bool_or(` + open + `) AS open_seen,
+		                bool_or(` + facts.SetAsideSQL + `) AND NOT bool_or(` + facts.CountedSQL + `) AS aside,
+		                max(days) FILTER (WHERE ` + open + `) AS age,
 		                min(fix_time) AS fix_time, min(days) FILTER (WHERE fix_time IS NOT NULL) AS days
 		         FROM ` + pkgFacts(p) + ` WHERE ` + cond + ` GROUP BY ` + key + `, cve_id`
 	}
@@ -189,6 +202,7 @@ func breakdownQuery(p params, by string) (string, []any) {
 		             count(*) FILTER (WHERE seen AND %[3]s) AS n_affected,
 		             count(*) FILTER (WHERE seen AND NOT open_seen AND %[3]s) AS n_fixed,
 		             count(*) FILTER (WHERE open_seen AND %[3]s) AS n_open,
+		             count(*) FILTER (WHERE aside AND %[3]s) AS n_aside,
 		             max(age) FILTER (WHERE open_seen AND %[3]s) AS oldest_open,
 		             count(*) FILTER (WHERE %[4]s) AS n_fixes,
 		             count(*) FILTER (WHERE %[4]s AND days < 0) AS n_before
@@ -197,9 +211,9 @@ func breakdownQuery(p params, by string) (string, []any) {
 		             ROUND((percentile_cont(0.5) WITHIN GROUP (ORDER BY days))::numeric, 2) AS median,
 		             ROUND((percentile_cont(0.9) WITHIN GROUP (ORDER BY days))::numeric, 2) AS p90
 		      FROM u WHERE %[4]s AND days >= 0 GROUP BY key)
-		SELECT c.key, n_affected, n_fixed, n_open, oldest_open, n_fixes, n_before, s.median, s.p90
+		SELECT c.key, n_affected, n_fixed, n_open, n_aside, oldest_open, n_fixes, n_before, s.median, s.p90
 		FROM c LEFT JOIN s ON s.key = c.key
-		WHERE n_affected > 0 OR n_fixes > 0`, materialized, units, published, timed)
+		WHERE n_affected > 0 OR n_fixes > 0 OR n_aside > 0`, materialized, units, published, timed)
 	return q, b.args
 }
 
@@ -263,7 +277,7 @@ func (s *Server) computeBreakdown(ctx context.Context, p params, by string) ([]B
 	for rows.Next() {
 		var r BreakdownRow
 		var oldest, median, p90 sql.NullFloat64
-		if err := rows.Scan(&r.Key, &r.Affected, &r.Fixed, &r.Open, &oldest, &r.Fixes, &r.Before, &median, &p90); err != nil {
+		if err := rows.Scan(&r.Key, &r.Affected, &r.Fixed, &r.Open, &r.SetAside, &oldest, &r.Fixes, &r.Before, &median, &p90); err != nil {
 			return nil, err
 		}
 		r.OldestOpen, r.Median, r.P90 = nf(oldest), nf(median), nf(p90)

@@ -232,12 +232,15 @@ func (s *Server) fixesMonthly(ctx context.Context, p params) ([]MonthlyFix, erro
 
 // MonthlyOutcome is what became of the packages (or CVEs) affected by the
 // CVEs published in one month: how many are fixed and how many still open.
+// SetAside are unfixed ones in neither count, because the version they are in
+// is one upstream has ended (see facts.SetAsideSQL).
 type MonthlyOutcome struct {
 	Distro   string `json:"distro"`
 	Month    string `json:"month"`
 	Severity string `json:"severity"`
 	Fixed    int64  `json:"fixed"`
 	Open     int64  `json:"open"`
+	SetAside int64  `json:"set_aside"`
 }
 
 // affectedSource returns a subquery of facts.AffectedRowsSQL rows for the
@@ -252,7 +255,7 @@ func affectedSource(p params, b *argBuilder) string {
 	if len(p.Distros) > 0 {
 		where = append(where, "distro = ANY("+b.add(pq.Array(p.Distros))+")")
 	}
-	return "(SELECT distro, month, severity, fixed, open FROM agg_affected WHERE " + strings.Join(where, " AND ") + ")"
+	return "(SELECT distro, month, severity, fixed, open, set_aside FROM agg_affected WHERE " + strings.Join(where, " AND ") + ")"
 }
 
 func (s *Server) affectedMonthly(ctx context.Context, p params) ([]MonthlyOutcome, error) {
@@ -262,7 +265,7 @@ func (s *Server) affectedMonthly(ctx context.Context, p params) ([]MonthlyOutcom
 	if c, ok := severityFilter(p, b); ok {
 		where = append(where, c)
 	}
-	q := fmt.Sprintf(`SELECT distro, to_char(month, 'YYYY-MM'), severity, sum(fixed)::bigint, sum(open)::bigint
+	q := fmt.Sprintf(`SELECT distro, to_char(month, 'YYYY-MM'), severity, sum(fixed)::bigint, sum(open)::bigint, sum(set_aside)::bigint
 	                  FROM %s o WHERE %s GROUP BY 1,2,3 ORDER BY 1,2,3`, src, strings.Join(where, " AND "))
 	rows, err := s.db.QueryContext(ctx, q, b.args...)
 	if err != nil {
@@ -272,7 +275,7 @@ func (s *Server) affectedMonthly(ctx context.Context, p params) ([]MonthlyOutcom
 	out := []MonthlyOutcome{}
 	for rows.Next() {
 		var m MonthlyOutcome
-		if err := rows.Scan(&m.Distro, &m.Month, &m.Severity, &m.Fixed, &m.Open); err != nil {
+		if err := rows.Scan(&m.Distro, &m.Month, &m.Severity, &m.Fixed, &m.Open, &m.SetAside); err != nil {
 			return nil, err
 		}
 		out = append(out, m)
@@ -438,7 +441,9 @@ func (s *Server) mttrDistribution(ctx context.Context, p params) ([]Bucket, erro
 // tracker status and version lifecycle. MinDays/MaxDays give the age bucket's
 // range as in Bucket. Reported is false for the statuses a vulnerability
 // scanner does not report; those are listed in the backlog but left out of
-// the fixed and open counts.
+// the fixed and open counts. SetAside is true for what is unfixed in a
+// version upstream has ended: a scanner reports it, but it is not counted as
+// open anywhere (see facts.SetAsideSQL), and the backlog shows it apart.
 type OpenRow struct {
 	Distro    string   `json:"distro"`
 	Severity  string   `json:"severity"`
@@ -447,6 +452,7 @@ type OpenRow struct {
 	State     string   `json:"state"`     // the tracker's status, "" when it gives none; see facts.OpenStates
 	Lifecycle string   `json:"lifecycle"` // eol | current, "" when it is not known; see facts.LifecycleRankSQL
 	Reported  bool     `json:"reported"`
+	SetAside  bool     `json:"set_aside"`
 	N         int64    `json:"n"`
 	MinDays   *float64 `json:"min_days"`
 	MaxDays   *float64 `json:"max_days"`
@@ -454,7 +460,8 @@ type OpenRow struct {
 
 var ageNames = []string{"under 30 days", "30 to 90 days", "90 days to 1 year", "over 1 year"}
 
-// backlog counts what is open now, whenever its CVE was published.
+// backlog counts what is unfixed now, whenever its CVE was published: what is
+// open, and beside it what no scanner reports and what is set aside.
 func (s *Server) backlog(ctx context.Context, p params) ([]OpenRow, error) {
 	b := &argBuilder{}
 	src := unitSource(p, narrow{}, false, b)
@@ -464,8 +471,8 @@ func (s *Server) backlog(ctx context.Context, p params) ([]OpenRow, error) {
 	}
 	q := fmt.Sprintf(`
 		SELECT distro, severity, CASE WHEN days < 30 THEN 0 WHEN days < 90 THEN 1 WHEN days < 365 THEN 2 ELSE 3 END AS age,
-		       state, lifecycle, scanner_visible, count(*)
-		FROM %s f WHERE %s GROUP BY 1,2,3,4,5,6 ORDER BY 1,2,3,%s,%s,6`, src, strings.Join(where, " AND "), facts.StateRankSQL, facts.LifecycleRankSQL)
+		       state, lifecycle, scanner_visible, %s, count(*)
+		FROM %s f WHERE %s GROUP BY 1,2,3,4,5,6,7 ORDER BY 1,2,3,%s,%s,6`, facts.SetAsideSQL, src, strings.Join(where, " AND "), facts.StateRankSQL, facts.LifecycleRankSQL)
 	rows, err := s.db.QueryContext(ctx, q, b.args...)
 	if err != nil {
 		return nil, err
@@ -474,7 +481,7 @@ func (s *Server) backlog(ctx context.Context, p params) ([]OpenRow, error) {
 	out := []OpenRow{}
 	for rows.Next() {
 		var r OpenRow
-		if err := rows.Scan(&r.Distro, &r.Severity, &r.Order, &r.State, &r.Lifecycle, &r.Reported, &r.N); err != nil {
+		if err := rows.Scan(&r.Distro, &r.Severity, &r.Order, &r.State, &r.Lifecycle, &r.Reported, &r.SetAside, &r.N); err != nil {
 			return nil, err
 		}
 		r.Age = ageNames[r.Order]
@@ -516,34 +523,39 @@ func (s *Server) cvesMonthly(ctx context.Context, p params) ([]CVEMonth, error) 
 }
 
 // Distro is the reference row plus counts over every CVE the feed lists.
-// A CVE is fixed once every package a scanner reports is fixed, and open
-// until then; UnreportedCVEs are open CVEs no scanner reports (not analysed
-// yet, or not established to apply).
+// A CVE is fixed once every package that counts is fixed, and open until
+// then; UnreportedCVEs are unfixed CVEs no scanner reports (not analysed
+// yet, or not established to apply). SetAsideCVEs and SetAsidePackages are
+// unfixed ones a scanner reports that are not counted as open, because the
+// version they are in is one upstream has ended (see facts.SetAsideSQL).
 type Distro struct {
-	ID             string          `json:"id"`
-	Name           string          `json:"name"`
-	Homepage       *string         `json:"homepage"`
-	Notes          *string         `json:"notes"`
-	Rules          json.RawMessage `json:"rules"`
-	Advisories     int64           `json:"advisories"`
-	FixedCVEs      int64           `json:"fixed_cves"`
-	OpenCVEs       int64           `json:"open_cves"`
-	UnreportedCVEs int64           `json:"unreported_cves"`
-	FixedPackages  int64           `json:"fixed_packages"`
-	DatedPackages  int64           `json:"dated_packages"`
-	OpenPackages   int64           `json:"open_packages"`
-	FirstFix       *time.Time      `json:"first_dated_fix"`
-	LastFix        *time.Time      `json:"last_dated_fix"`
-	LastIngest     *time.Time      `json:"last_ingest"`
-	LastIngestOK   *bool           `json:"last_ingest_ok"`
+	ID               string          `json:"id"`
+	Name             string          `json:"name"`
+	Homepage         *string         `json:"homepage"`
+	Notes            *string         `json:"notes"`
+	Rules            json.RawMessage `json:"rules"`
+	Advisories       int64           `json:"advisories"`
+	FixedCVEs        int64           `json:"fixed_cves"`
+	OpenCVEs         int64           `json:"open_cves"`
+	UnreportedCVEs   int64           `json:"unreported_cves"`
+	SetAsideCVEs     int64           `json:"set_aside_cves"`
+	FixedPackages    int64           `json:"fixed_packages"`
+	DatedPackages    int64           `json:"dated_packages"`
+	OpenPackages     int64           `json:"open_packages"`
+	SetAsidePackages int64           `json:"set_aside_packages"`
+	FirstFix         *time.Time      `json:"first_dated_fix"`
+	LastFix          *time.Time      `json:"last_dated_fix"`
+	LastIngest       *time.Time      `json:"last_ingest"`
+	LastIngestOK     *bool           `json:"last_ingest_ok"`
 }
 
 func (s *Server) distros(ctx context.Context) ([]Distro, error) {
 	rows, err := s.db.QueryContext(ctx, `
 		SELECT d.id, d.name, d.homepage, d.notes, d.rules,
 		       (SELECT count(*) FROM advisories a WHERE a.distro = d.id),
-		       COALESCE(g.fixed_cves, 0), COALESCE(g.open_cves, 0), COALESCE(g.unreported_cves, 0),
-		       COALESCE(g.fixed_packages, 0), COALESCE(g.dated_packages, 0), COALESCE(g.open_packages, 0), g.first_dated_fix, g.last_dated_fix,
+		       COALESCE(g.fixed_cves, 0), COALESCE(g.open_cves, 0), COALESCE(g.unreported_cves, 0), COALESCE(g.set_aside_cves, 0),
+		       COALESCE(g.fixed_packages, 0), COALESCE(g.dated_packages, 0), COALESCE(g.open_packages, 0), COALESCE(g.set_aside_packages, 0),
+		       g.first_dated_fix, g.last_dated_fix,
 		       r.finished_at, r.status = 'ok'
 		FROM distros d
 		LEFT JOIN agg_distro g ON g.distro = d.id
@@ -559,8 +571,8 @@ func (s *Server) distros(ctx context.Context) ([]Distro, error) {
 		var rules []byte
 		var ok sql.NullBool
 		var last sql.NullTime
-		if err := rows.Scan(&d.ID, &d.Name, &d.Homepage, &d.Notes, &rules, &d.Advisories, &d.FixedCVEs, &d.OpenCVEs, &d.UnreportedCVEs,
-			&d.FixedPackages, &d.DatedPackages, &d.OpenPackages, &d.FirstFix, &d.LastFix, &last, &ok); err != nil {
+		if err := rows.Scan(&d.ID, &d.Name, &d.Homepage, &d.Notes, &rules, &d.Advisories, &d.FixedCVEs, &d.OpenCVEs, &d.UnreportedCVEs, &d.SetAsideCVEs,
+			&d.FixedPackages, &d.DatedPackages, &d.OpenPackages, &d.SetAsidePackages, &d.FirstFix, &d.LastFix, &last, &ok); err != nil {
 			return nil, err
 		}
 		d.Rules = json.RawMessage(rules)
@@ -644,7 +656,9 @@ type CVEPackage struct {
 	// Open, where the distribution has a lifecycle source and the package
 	// could be placed: whether upstream still maintains the version the
 	// package is built from (eol | current), which upstream release that is,
-	// and when upstream ended it.
+	// and when upstream ended it. SetAside says the package is unfixed in an
+	// ended version and so not counted as open (see facts.SetAsideSQL).
+	SetAside       bool    `json:"set_aside,omitempty"`
 	Lifecycle      string  `json:"lifecycle,omitempty"`
 	Upstream       string  `json:"upstream,omitempty"`          // "Go 1.24"
 	UpstreamEOL    *string `json:"upstream_eol_from,omitempty"` // YYYY-MM-DD
@@ -674,10 +688,10 @@ func (s *Server) cveDetail(ctx context.Context, id string) (*CVEDetail, error) {
 	}
 	rows, err := s.db.QueryContext(ctx, `
 		SELECT f.distro, f.ecosystem, f.package, f.status, f.advisory_id, f.fix_time, f.days, f.state, COALESCE(f.state_note, ''), f.scanner_visible,
-		       f.fix_time_derived, f.lifecycle, COALESCE(lc.product || ' ' || lc.cycle, ''), to_char(lc.eol_from, 'YYYY-MM-DD'), COALESCE(lc.source, '')
-		FROM fact_cve_pkg f
+		       f.fix_time_derived, f.set_aside, f.lifecycle, COALESCE(lc.product || ' ' || lc.cycle, ''), to_char(lc.eol_from, 'YYYY-MM-DD'), COALESCE(lc.source, '')
+		FROM (SELECT *, `+facts.SetAsideSQL+` AS set_aside FROM fact_cve_pkg WHERE cve_id = $1) f
 		LEFT JOIN package_lifecycle lc ON f.lifecycle <> '' AND lc.distro = f.distro AND lc.package = f.package AND lc.lifecycle = f.lifecycle
-		WHERE f.cve_id = $1 ORDER BY f.distro, f.ecosystem, f.package`, id)
+		ORDER BY f.distro, f.ecosystem, f.package`, id)
 	if err != nil {
 		return nil, err
 	}
@@ -687,7 +701,7 @@ func (s *Server) cveDetail(ctx context.Context, id string) (*CVEDetail, error) {
 		var p CVEPackage
 		var days sql.NullFloat64
 		if err := rows.Scan(&p.Distro, &p.Ecosystem, &p.Package, &p.Status, &p.AdvisoryID, &p.FixTime, &days, &p.State, &p.StateNote, &p.Reported, &p.Derived,
-			&p.Lifecycle, &p.Upstream, &p.UpstreamEOL, &p.LifecycleBasis); err != nil {
+			&p.SetAside, &p.Lifecycle, &p.Upstream, &p.UpstreamEOL, &p.LifecycleBasis); err != nil {
 			return nil, err
 		}
 		p.Days = nf(days)

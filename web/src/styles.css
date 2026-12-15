@@ -1,47 +1,55 @@
+/* The colours are Chainguard's, as the stylesheets of chainguard.dev and its
+   docs name them. The page is its palest violet and the cards are white; text
+   is its ink (#0d161c) and that ink at 70% and 55%; lines are the same ink at
+   30% and less; and the one strong colour, for what is selected, linked or
+   focused, is its violet (#6226fb). Dark mode is its own dark theme: the ink
+   becomes the page, white steps down through the same strengths, and the
+   violet is the lighter one it uses on dark (#9d7af6). internal/api/report_pdf.go
+   repeats the light values for the PDF report: change the two together. */
 :root {
   color-scheme: light;
-  --plane: #f5f6f3;
-  --surface: #fcfcfb;
-  --ink: #15201c;
-  --ink-2: #4f5a56;
-  --ink-3: #87908c;
-  --grid: #e3e4de;
-  --axis: #c3c6bf;
-  --ring: rgba(21, 32, 28, 0.1);
-  --accent: #0f6f68;
+  --plane: #f8f6fe;
+  --surface: #ffffff;
+  --ink: #0d161c;
+  --ink-2: #565c60;
+  --ink-3: #7a7e81;
+  --grid: #e5e3ea;
+  --axis: #b7babc;
+  --ring: rgba(13, 22, 28, 0.1);
+  --accent: #6226fb;
   --accent-ink: #ffffff;
-  --wash: rgba(15, 111, 104, 0.08);
-  --danger: #c43b3b;
+  --wash: rgba(98, 38, 251, 0.08);
+  --danger: #d40555;
   --danger-ink: #ffffff; /* text on a --danger fill */
   --font: "Schibsted Grotesk", system-ui, -apple-system, "Segoe UI", sans-serif;
-  /* categorical series (validated order) */
-  --s1: #2a78d6; --s2: #eb6834; --s3: #1baf7a; --s4: #eda100; --s5: #e87ba4; --s6: #008300; --s7: #6250d6; --s8: #e34948;
-  /* severity ordinal ramp, light -> dark = low -> critical */
-  --sev-none: #d7dcd9; --sev-unknown: #b9c1bd;
-  --sev-low: #86b6ef; --sev-medium: #5598e7; --sev-high: #2a78d6; --sev-critical: #184f95;
-  --de-emphasis: #b3b8b4;
+  /* categorical series (validated order); the first, Chainguard's, is its own violet */
+  --s1: #6226fb; --s2: #eb6834; --s3: #1baf7a; --s4: #eda100; --s5: #e87ba4; --s6: #008300; --s7: #2a78d6; --s8: #e34948;
+  /* severity ordinal ramp, light -> dark = low -> critical, in steps of that violet */
+  --sev-none: #d0d2d3; --sev-unknown: #b7babc;
+  --sev-low: #c0a8fd; --sev-medium: #9d7af6; --sev-high: #6226fb; --sev-critical: #3200af;
+  --de-emphasis: #b7babc;
 }
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) {
     color-scheme: dark;
-    --plane: #0f1211; --surface: #1a1a19; --ink: #eef0ec; --ink-2: #bfc5c0; --ink-3: #8a918d;
-    --grid: #2b2d2a; --axis: #3a3d39; --ring: rgba(255,255,255,0.1);
-    --accent: #3fb8ad; --accent-ink: #0f1211; --wash: rgba(63,184,173,0.14); --danger: #e66767; --danger-ink: #0f1211;
-    --s1: #3987e5; --s2: #d95926; --s3: #199e70; --s4: #c98500; --s5: #d55181; --s6: #008300; --s7: #9085e9; --s8: #e66767;
-    --sev-none: #3a3f3c; --sev-unknown: #4c5350;
-    --sev-low: #184f95; --sev-medium: #256abf; --sev-high: #3987e5; --sev-critical: #86b6ef;
-    --de-emphasis: #4a4f4c;
+    --plane: #0d161c; --surface: #131c22; --ink: #ffffff; --ink-2: #b7babc; --ink-3: #9ea2a4;
+    --grid: #252d33; --axis: #3d4449; --ring: rgba(255,255,255,0.1);
+    --accent: #9d7af6; --accent-ink: #0d161c; --wash: rgba(157,122,246,0.14); --danger: #fd3964; --danger-ink: #0d161c;
+    --s1: #9d7af6; --s2: #d95926; --s3: #199e70; --s4: #c98500; --s5: #d55181; --s6: #008300; --s7: #3987e5; --s8: #e66767;
+    --sev-none: #3d4449; --sev-unknown: #565c60;
+    --sev-low: #6037d3; --sev-medium: #7545fb; --sev-high: #9d7af6; --sev-critical: #c0a8fd;
+    --de-emphasis: #565c60;
   }
 }
 :root[data-theme="dark"] {
   color-scheme: dark;
-  --plane: #0f1211; --surface: #1a1a19; --ink: #eef0ec; --ink-2: #bfc5c0; --ink-3: #8a918d;
-  --grid: #2b2d2a; --axis: #3a3d39; --ring: rgba(255,255,255,0.1);
-  --accent: #3fb8ad; --accent-ink: #0f1211; --wash: rgba(63,184,173,0.14); --danger: #e66767; --danger-ink: #0f1211;
-  --s1: #3987e5; --s2: #d95926; --s3: #199e70; --s4: #c98500; --s5: #d55181; --s6: #008300; --s7: #9085e9; --s8: #e66767;
-  --sev-none: #3a3f3c; --sev-unknown: #4c5350;
-  --sev-low: #184f95; --sev-medium: #256abf; --sev-high: #3987e5; --sev-critical: #86b6ef;
-  --de-emphasis: #4a4f4c;
+  --plane: #0d161c; --surface: #131c22; --ink: #ffffff; --ink-2: #b7babc; --ink-3: #9ea2a4;
+  --grid: #252d33; --axis: #3d4449; --ring: rgba(255,255,255,0.1);
+  --accent: #9d7af6; --accent-ink: #0d161c; --wash: rgba(157,122,246,0.14); --danger: #fd3964; --danger-ink: #0d161c;
+  --s1: #9d7af6; --s2: #d95926; --s3: #199e70; --s4: #c98500; --s5: #d55181; --s6: #008300; --s7: #3987e5; --s8: #e66767;
+  --sev-none: #3d4449; --sev-unknown: #565c60;
+  --sev-low: #6037d3; --sev-medium: #7545fb; --sev-high: #9d7af6; --sev-critical: #c0a8fd;
+  --de-emphasis: #565c60;
 }
 
 * { box-sizing: border-box; }
@@ -145,12 +153,12 @@ button, select, input { font: inherit; color: inherit; }
 .grid-multiples { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 14px; }
 .grid-two { display: grid; grid-template-columns: repeat(auto-fit, minmax(380px, 1fr)); gap: 14px; }
 .lifecycle-totals { font-size: 12.5px; color: var(--ink-2); margin: 6px 0 4px; }
-.lifecycle-totals .link { font-variant-numeric: normal; }
+.lifecycle-totals .link, .derived-note .link { font-variant-numeric: normal; }
 .legend { display: flex; flex-wrap: wrap; gap: 6px 16px; font-size: 12.5px; color: var(--ink-2); margin: 8px 0 2px; }
 .legend span { display: inline-flex; align-items: center; gap: 6px; }
 .legend i { width: 12px; height: 12px; border-radius: 3px; background: var(--c); display: inline-block; }
 .legend i.line { width: 16px; height: 2px; border-radius: 1px; }
-.tooltip { position: absolute; z-index: 10; pointer-events: none; background: var(--surface); border: 1px solid var(--ring); border-radius: 8px; padding: 8px 10px; box-shadow: 0 6px 22px rgba(0,0,0,.14); font-size: 12.5px; min-width: 150px; }
+.tooltip { position: absolute; z-index: 10; pointer-events: none; background: var(--surface); border: 1px solid var(--ring); border-radius: 8px; padding: 8px 10px; box-shadow: 0 6px 22px rgba(13,22,28,.14); font-size: 12.5px; min-width: 150px; }
 .tooltip .t-head { font-weight: 600; margin-bottom: 4px; color: var(--ink); }
 .tooltip .t-row { display: flex; justify-content: space-between; gap: 14px; padding: 1px 0; color: var(--ink-2); }
 .tooltip .t-row b { color: var(--ink); font-weight: 600; font-variant-numeric: tabular-nums; }
@@ -185,8 +193,10 @@ table.data tr:last-child td { border-bottom: 0; }
 .cve-card h3 { margin: 0 0 4px; font-size: 18px; }
 .cve-card .meta { color: var(--ink-2); font-size: 13.5px; margin-bottom: 10px; display: flex; flex-wrap: wrap; gap: 4px 16px; }
 .cve-card p { margin: 0 0 12px; max-width: 80ch; font-size: 14px; }
-.sev { display: inline-block; padding: 1px 7px; border-radius: 6px; font-size: 12px; font-weight: 600; color: #fff; background: var(--sev-unknown); }
-.sev.critical { background: var(--sev-critical); } .sev.high { background: var(--sev-high); } .sev.medium { background: var(--sev-medium); } .sev.low { background: var(--sev-low); color: #15201c; } .sev.none { background: var(--sev-none); color: #15201c; }
+/* The two stronger steps of the ramp are fills as strong as the accent, so they take its text
+   colour (white in light mode, the ink in dark, where the ramp runs the other way); the rest take the page's. */
+.sev { display: inline-block; padding: 1px 7px; border-radius: 6px; font-size: 12px; font-weight: 600; color: var(--ink); background: var(--sev-unknown); }
+.sev.critical { background: var(--sev-critical); color: var(--accent-ink); } .sev.high { background: var(--sev-high); color: var(--accent-ink); } .sev.medium { background: var(--sev-medium); } .sev.low { background: var(--sev-low); } .sev.none { background: var(--sev-none); }
 .error { color: var(--danger); font-size: 13.5px; }
 .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
 
@@ -265,6 +275,7 @@ table.data tr.detail-row > td { white-space: normal; padding: 4px 12px 16px; bac
 .tile .t-value { font-size: 30px; font-weight: 600; letter-spacing: -0.01em; line-height: 1.2; margin: 4px 0; }
 .tile.lead .t-value { font-size: 52px; font-weight: 700; letter-spacing: -0.03em; line-height: 1.05; }
 .tile .t-note { font-size: 12.5px; color: var(--ink-3); margin: 0; }
+.tile .t-more { display: block; margin-top: 4px; }
 @media (min-width: 641px) { .rank.by-severity { grid-template-columns: minmax(150px, 230px) minmax(0, 1fr); } }
 .rank.by-severity .name { gap: 2px 0; }
 .rank.by-severity .name small { padding-left: 0; }

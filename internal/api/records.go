@@ -14,6 +14,7 @@ import (
 	"github.com/lib/pq"
 
 	"vulnviz/internal/facts"
+	"vulnviz/internal/lifecycle"
 )
 
 const (
@@ -29,7 +30,11 @@ const (
 // measured on (fixSource): dated fixes, placed in the date range by the month
 // basis and CVE scope. "fixed", "open" and "all" hold what a distribution
 // lists as affected by the CVEs published in the range (unitSource), where a
-// CVE is fixed only once every affected package is.
+// CVE is fixed only once every affected package that counts is.
+//
+// What is set aside (facts.SetAsideSQL) is in none of the counts, so it is in
+// none of those lists either. It has a list of its own: the open records
+// with lifecycle=eol.
 type recordParams struct {
 	Status   string   // timed | fixed | open | all
 	AnyDate  bool     // fixed, open, all: lift the date range, as the backlog counts
@@ -39,7 +44,8 @@ type recordParams struct {
 	Undated  bool     // only fixes that carry no date (fixed only)
 	State    int      // 1-based position in facts.OpenStates of the status to keep (open only); 0 keeps all
 	// Lifecycle keeps the open records whose version has this lifecycle
-	// (eol, current, or empty for not known) when ByLifecycle is set.
+	// (eol, current, or empty for not known) when ByLifecycle is set. With
+	// eol the list is of what was set aside.
 	Lifecycle   string
 	ByLifecycle bool
 	Month       *time.Time // one month: of the charts' month basis for timed fixes, of CVE publication otherwise
@@ -207,9 +213,9 @@ func parseRecordParams(r *http.Request) (recordParams, error) {
 
 // Record is one row of the browser: a CVE as one distribution fixed it or
 // still lists it. In CVE mode Packages counts the distinct package names
-// behind the row (the fixed ones of a timed fix, the unfixed ones when it is
-// open) and PackageNames holds the first few; in package mode the row is one
-// package in one release.
+// behind the row (the fixed ones of a timed fix, the unfixed ones that count
+// when it is open) and PackageNames holds the first few; in package mode the
+// row is one package in one release.
 //
 // In a list of timed fixes FixTime and Days describe the fix that was timed,
 // a CVE's first, and Status says whether the CVE is fixed everywhere by now:
@@ -227,12 +233,19 @@ type Record struct {
 	State        string     `json:"state,omitempty"`      // open records: the tracker's status, see facts.OpenStates
 	StateNote    string     `json:"state_note,omitempty"` // and its own wording, e.g. "Minor issue"
 	Lifecycle    string     `json:"lifecycle,omitempty"`  // open records: eol | current where the version's lifecycle is known
+	SetAside     bool       `json:"set_aside,omitempty"`  // unfixed in a version upstream has ended, and so not counted as open
 	Reported     bool       `json:"reported"`             // a vulnerability scanner reports it while unfixed
 	KEV          bool       `json:"kev,omitempty"`        // the CVE is in CISA's catalog of Known Exploited Vulnerabilities
 	Ecosystem    string     `json:"ecosystem,omitempty"`
 	Package      string     `json:"package,omitempty"`
 	Packages     int64      `json:"packages"`
 	PackageNames []string   `json:"package_names"`
+}
+
+// setAside reports whether the list asked for is the one of what was set
+// aside: the open records in a version upstream has ended.
+func (rp recordParams) setAside() bool {
+	return rp.ByLifecycle && rp.Lifecycle == lifecycle.EOL
 }
 
 // RecordPage is one page of records and the size of the whole selection.
@@ -247,6 +260,11 @@ type RecordPage struct {
 // from, the predicates of the chart the list was opened from, and the
 // browser's own narrowing.
 func recordCore(p params, rp recordParams, b *argBuilder) string {
+	// A division by CISA's dates holds known exploited CVEs only. Saying so to
+	// the source lets it read them through the index, as the summary does.
+	if rp.KEVWhen != "" {
+		p.KEV = true
+	}
 	n := narrow{pkgLike: rp.PkgLike, pkg: rp.Package, cve: rp.CVE, cveLike: rp.CVELike}
 	where := []string{"1=1"}
 	var src, monthCol string
@@ -259,6 +277,10 @@ func recordCore(p params, rp recordParams, b *argBuilder) string {
 		}
 		if rp.Reported {
 			where = append(where, "scanner_visible")
+		}
+		// What is set aside is listed only when it is asked for by name.
+		if !rp.setAside() {
+			where = append(where, "NOT "+facts.SetAsideSQL)
 		}
 	}
 	if rp.Month != nil {
@@ -326,16 +348,19 @@ func recordQueries(p params, rp recordParams) (countQ string, countArgs []any, p
 	from := recordCore(p, rp, pb)
 	order := recordOrder(p, rp)
 	page := fmt.Sprintf("ORDER BY %s LIMIT %s OFFSET %s", order, pb.add(rp.Limit), pb.add(rp.Offset))
-	// The last column says whether the row's CVE is a known exploited one; it is looked up for the rows of the page only.
-	cols := "distro, cve_id, status, severity, cvss_score, cve_published, fix_time, days, advisory_id, state, state_note, scanner_visible, lifecycle, (" + kevOnly + ")"
+	// The last columns say whether the row is set aside, and whether its CVE
+	// is a known exploited one.
+	cols := "distro, cve_id, status, severity, cvss_score, cve_published, fix_time, days, advisory_id, state, state_note, scanner_visible, lifecycle, " +
+		facts.SetAsideSQL + ", (" + kevFlag + ")"
 	if p.Unit == "package" {
 		pageQ = fmt.Sprintf("SELECT %s, ecosystem, package, 1::bigint, NULL::text[] FROM %s %s", cols, from, page)
 		return countQ, cb.args, pageQ, pb.args
 	}
 	// CVE mode: name the packages behind each row of the page, within the
 	// same release and package filters that selected it. A timed fix names
-	// the packages that have a fix, an open CVE the ones still unfixed.
-	scope := " AND x.status = r.status"
+	// the packages that have a fix, an open CVE the ones still unfixed: the
+	// ones that count when the CVE counts as open, every one when it does not.
+	scope := " AND x.status = r.status AND (r.status = 'fixed' OR x.counts OR NOT r.counts)"
 	if rp.Status == "timed" {
 		scope = " AND x.status = 'fixed'"
 	}
@@ -350,14 +375,14 @@ func recordQueries(p params, rp recordParams) (countQ string, countArgs []any, p
 		scope += " AND x.package ILIKE " + pb.add(rp.PkgLike)
 	}
 	pageQ = fmt.Sprintf(`
-		SELECT %s, '', '', pk.n, pk.names
-		FROM (SELECT * FROM %s %s) r
+		SELECT %[1]s, '', '', pk.n, pk.names
+		FROM (SELECT *, %[2]s AS counts FROM %[3]s %[4]s) r
 		LEFT JOIN LATERAL (
 			SELECT count(*) AS n, (array_agg(package ORDER BY package))[1:3] AS names
-			FROM (SELECT DISTINCT x.package FROM fact_cve_pkg x
-			      WHERE x.distro = r.distro AND x.cve_id = r.cve_id AND x.package <> ''%s) d
+			FROM (SELECT DISTINCT x.package FROM (SELECT *, %[2]s AS counts FROM fact_cve_pkg) x
+			      WHERE x.distro = r.distro AND x.cve_id = r.cve_id AND x.package <> ''%[5]s) d
 		) pk ON true
-		ORDER BY %s`, cols, from, page, scope, order)
+		ORDER BY %[6]s`, cols, facts.CountedSQL, from, page, scope, order)
 	return countQ, cb.args, pageQ, pb.args
 }
 
@@ -379,7 +404,7 @@ func (s *Server) records(ctx context.Context, p params, rp recordParams) (*Recor
 			var names pq.StringArray
 			var note sql.NullString
 			if err := rows.Scan(&r.Distro, &r.CVE, &r.Status, &r.Severity, &score, &r.CVEPublished, &r.FixTime, &days,
-				&r.AdvisoryID, &r.State, &note, &r.Reported, &r.Lifecycle, &r.KEV, &r.Ecosystem, &r.Package, &r.Packages, &names); err != nil {
+				&r.AdvisoryID, &r.State, &note, &r.Reported, &r.Lifecycle, &r.SetAside, &r.KEV, &r.Ecosystem, &r.Package, &r.Packages, &names); err != nil {
 				return err
 			}
 			r.CVSSScore, r.Days, r.PackageNames, r.StateNote = nf(score), nf(days), names, note.String

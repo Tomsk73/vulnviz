@@ -62,6 +62,8 @@ export function BrowseSection({ f, distros, selected, b, set, reset, solo }: {
   // Whether upstream still maintains an open package's version is only known for some distributions.
   const canSplit = open && distros.some(d => (distro ? d.id === distro : selected.includes(d.id)) && hasLifecycle(d))
   const lifecycle = canSplit ? b.lifecycle : ''
+  // What is unfixed in a version upstream has ended is not counted as open, and is in no list but its own.
+  const setAside = lifecycle === 'eol'
   // Timed fixes are placed in the date range by the page's month basis and CVE scope, not by this list.
   const anyDate = !timed && b.anyDate
   // A list opened from the known exploited figures holds those CVEs alone, whether or not the page does;
@@ -132,7 +134,7 @@ export function BrowseSection({ f, distros, selected, b, set, reset, solo }: {
     : fixed
       ? (byPackage ? (one ? 'fixed package' : 'fixed packages') : (one ? 'CVE fixed' : 'CVEs fixed'))
       : open
-        ? (byPackage ? (one ? 'unfixed package' : 'unfixed packages') : (one ? 'open CVE' : 'open CVEs'))
+        ? (byPackage ? (one ? 'unfixed package' : 'unfixed packages') : setAside ? (one ? 'unfixed CVE' : 'unfixed CVEs') : (one ? 'open CVE' : 'open CVEs'))
         : (byPackage ? (one ? 'affected package' : 'affected packages') : (one ? 'CVE' : 'CVEs'))
   const range = `${monthLabel(f.from)} to ${monthLabel(f.to)}`
   const span = timed || fixed ? 'to fix' : open ? 'open' : 'to fix or open'
@@ -144,7 +146,7 @@ export function BrowseSection({ f, distros, selected, b, set, reset, solo }: {
   else if (b.min !== '') scope.push(`${b.min} days or more ${span}`)
   else if (b.max !== '') scope.push((timed || fixed) && Number(b.max) === 0 ? 'fixed before the CVE was published' : `under ${b.max} days ${span}`)
   if (open && b.state) scope.push(`status: ${openStateLabel[b.state].toLowerCase()}`)
-  if (lifecycle) scope.push(lifecycleWords[lifecycle as Lifecycle])
+  if (lifecycle) scope.push(lifecycleWords[lifecycle as Lifecycle] + (setAside ? ', not counted as open' : ''))
   if (kev) scope.push(kevWhen ? `known exploited, ${kevWhenLabel[kevWhen]}` : 'known exploited')
   if (b.pkg) scope.push(`package ${b.pkg}`)
   if (b.q.trim()) scope.push(`matching “${b.q.trim()}”`)
@@ -159,7 +161,10 @@ export function BrowseSection({ f, distros, selected, b, set, reset, solo }: {
     ? `The fixes time to fix is measured on: the ones with a real fix date. ${byPackage ? 'A package is listed once per release.' : 'A CVE is listed once, at its first fix in any package or release, and is marked where other packages are still unfixed.'} A fix that shipped before the CVE was published has negative days.`
     : fixed
       ? `${byPackage ? 'A package is listed once per release.' : 'Here a CVE is fixed once every affected package has a fix, and took as long as the slowest.'} A fix whose feed gives no real date is listed without a duration (see “How each feed is read”).`
-      : `Open as of the last refresh; days open run from the CVE’s publication to then. ${byPackage ? '' : 'A CVE is open while any affected package is. '}Status is the reason the distribution itself gives, where it gives one.${canSplit ? ` “Version EOL” and “current version” say whether upstream still maintains the version ${byPackage ? 'the package' : 'an unfixed package'} is built from.` : ''}`
+      : `Open as of the last refresh; days open run from the CVE’s publication to then. ${byPackage ? '' : 'A CVE is open while any affected package is. '}Status is the reason the distribution itself gives, where it gives one.${canSplit ? ` “Version EOL” and “current version” say whether upstream still maintains the version ${byPackage ? 'the package' : 'an unfixed package'} is built from. ${
+        setAside
+          ? `These are in a version upstream has ended, so they are not counted as open in any figure${byPackage ? '' : ': each CVE here is unfixed in such versions only'}.`
+          : `What is unfixed ${byPackage ? '' : 'only '}in a version upstream has ended is not counted as open, and is listed under “Version EOL” instead.`}` : ''}`
 
   const first = b.page * PAGE + 1
   const last = Math.min(total, b.page * PAGE + rows.length)
@@ -216,8 +221,8 @@ export function BrowseSection({ f, distros, selected, b, set, reset, solo }: {
           <label title="Whether the upstream project still maintains the version the package is built from, or has ended it">
             <span className="sr-only">Upstream version lifecycle</span>
             <select className="select" value={lifecycle} onChange={e => set({ lifecycle: e.target.value })}>
-              <option value="">Any version</option>
-              {lifecycles.map(k => <option key={k} value={k}>{lifecycleLabel[k]}</option>)}
+              <option value="">Every version counted as open</option>
+              {lifecycles.map(k => <option key={k} value={k}>{lifecycleLabel[k]}{k === 'eol' ? ' (not counted as open)' : ''}</option>)}
             </select>
           </label>
         )}
@@ -333,6 +338,7 @@ export function BrowseSection({ f, distros, selected, b, set, reset, solo }: {
                 {(fixed || b.status === 'all') && (b.min !== '' || b.max !== '') && ' Only fixes with a real fix date have a duration, so feeds without one never match a days filter (see “How each feed is read”).'}
                 {open && ' A feed that lists shipped fixes only has no open list.'}
                 {open && !b.unreported && ' CVEs a tracker has not analysed or not established to apply are left out unless included above.'}
+                {canSplit && !setAside && ' What is unfixed in a version upstream has ended is listed under “Version EOL”.'}
               </td></tr>
             )}
             {rows.length === 0 && loading && <tr><td colSpan={cols.length} className="none">Loading…</td></tr>}

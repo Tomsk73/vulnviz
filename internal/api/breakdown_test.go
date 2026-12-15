@@ -66,6 +66,21 @@ func TestBreakdownQuery(t *testing.T) {
 		// its rows: neither date may narrow them before the roll-up.
 		{"&unit=cve&scope=all", []string{"FROM fact_cve_pkg WHERE distro = $1 AND package <> '' GROUP BY"}, nil},
 		{"&unit=cve", []string{"FROM fact_cve_pkg WHERE distro = $1 AND package <> '' AND cve_published >= $2 AND cve_published < $3 GROUP BY"}, nil},
+		// What is unfixed in a version upstream has ended is neither affected,
+		// fixed nor open: a package by itself, a CVE when none of its packages
+		// in the row counts. It is counted apart, and keeps its row.
+		{"&unit=package", []string{
+			"(scanner_visible AND NOT (status = 'open' AND lifecycle = 'eol')) AS seen, (status = 'open' AND (scanner_visible AND NOT (status = 'open' AND lifecycle = 'eol'))) AS open_seen",
+			"(status = 'open' AND scanner_visible AND lifecycle = 'eol') AS aside",
+			"count(*) FILTER (WHERE aside AND cve_published >= $2 AND cve_published < $3) AS n_aside",
+			"WHERE n_affected > 0 OR n_fixes > 0 OR n_aside > 0",
+		}, []string{"scanner_visible AS seen"}},
+		{"&unit=cve&by=package", []string{
+			"bool_or((scanner_visible AND NOT (status = 'open' AND lifecycle = 'eol'))) AS seen",
+			"bool_or((status = 'open' AND (scanner_visible AND NOT (status = 'open' AND lifecycle = 'eol')))) AS open_seen",
+			"bool_or((status = 'open' AND scanner_visible AND lifecycle = 'eol')) AND NOT bool_or((scanner_visible AND NOT (status = 'open' AND lifecycle = 'eol'))) AS aside",
+			"max(days) FILTER (WHERE (status = 'open' AND (scanner_visible AND NOT (status = 'open' AND lifecycle = 'eol')))) AS age",
+		}, []string{"bool_or(scanner_visible) AS seen"}},
 	} {
 		q, _ := build(c.url)
 		for _, w := range c.want {

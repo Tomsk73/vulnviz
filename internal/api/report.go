@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"math"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -121,6 +122,17 @@ type ReportDistro struct {
 	// MatchedOpen is set when its open list is a tracker's version match, not
 	// its own statement, so the statuses on it are not the distribution's.
 	MatchedOpen bool `json:"matched_open"`
+	// LifecycleSource names the record vulnviz reads to tell whether upstream
+	// has ended the version a package is built from ("endoflife.date"); empty
+	// when it has none for the distribution. Where it has one, what is
+	// unfixed in an ended version is set aside (facts.SetAsideSQL): counted
+	// neither as fixed nor as open. SetAside is how many of what the period's
+	// CVEs affect that is, SetAsideNow how many of any age, and KEVSetAside
+	// how many of what the period's known exploited CVEs affect.
+	LifecycleSource string `json:"lifecycle_source,omitempty"`
+	SetAside        int64  `json:"set_aside"`
+	SetAsideNow     int64  `json:"set_aside_now"`
+	KEVSetAside     int64  `json:"kev_set_aside"`
 
 	Fixes    int64    `json:"fixes"`              // timed fixes: shipped in the period for CVEs published in it
 	Before   int64    `json:"before_publication"` // of those, shipped before the CVE was published
@@ -149,6 +161,9 @@ type ReportLead struct {
 	Versus  string `json:"versus"` // "Echo: 90%* · Docker Hardened Images: 89%*", or against more than three "Next best: Docker Hardened Images: 3.1*"
 	// Derived is set when Value rests on fix dates vulnviz derived, as the stars in Versus say of the others.
 	Derived bool `json:"derived"`
+	// SetAside is set when unfixed packages in ended versions were left out of
+	// the counts Value rests on, as the double daggers in Versus say of the others.
+	SetAside bool `json:"set_aside"`
 }
 
 // ReportMeasure is one row of the table: a measure and each distribution's figure, in the order of Report.Distros.
@@ -159,12 +174,34 @@ type ReportMeasure struct {
 }
 
 // ReportCell is one figure. Best marks the best figure of its row; Derived
-// marks one that rests on fix dates the distribution does not publish.
+// marks one that rests on fix dates the distribution does not publish;
+// SetAside marks one whose counts leave out unfixed packages in versions
+// upstream has ended.
 type ReportCell struct {
-	Text    string   `json:"text"`
-	Value   *float64 `json:"value"`
-	Best    bool     `json:"best"`
-	Derived bool     `json:"derived"`
+	Text     string   `json:"text"`
+	Value    *float64 `json:"value"`
+	Best     bool     `json:"best"`
+	Derived  bool     `json:"derived"`
+	SetAside bool     `json:"set_aside"`
+}
+
+// The marks a figure carries in print: derived fix dates, and counts that
+// leave out what was set aside.
+const (
+	derivedMark  = "*"
+	setAsideMark = "‡"
+)
+
+// marks returns the marks of a figure with those traits.
+func marks(derived, setAside bool) string {
+	m := ""
+	if derived {
+		m += derivedMark
+	}
+	if setAside {
+		m += setAsideMark
+	}
+	return m
 }
 
 // measure describes one row: where its figure comes from and how it is said.
@@ -173,9 +210,12 @@ type measure struct {
 	better     int  // 1 when more is better, -1 when less is, 0 when the figure is not ranked
 	shared     bool // a yes-or-no measure: several distributions may have the best answer
 	timed      bool // rests on fix dates
-	value      func(d *ReportDistro) *float64
-	round      func(v float64) float64 // to what is printed, so a lead is one the reader can see
-	text       func(v float64) string
+	// aside says how many unfixed ones were set aside from the counts the
+	// figure rests on; nil for a measure that counts nothing unfixed.
+	aside func(d *ReportDistro) int64
+	value func(d *ReportDistro) *float64
+	round func(v float64) float64 // to what is printed, so a lead is one the reader can see
+	text  func(v float64) string
 	// lead says the figure as a headline for the distribution named.
 	lead func(name string, v float64) (value, label string)
 }
@@ -278,6 +318,7 @@ func reportMeasures(unit string, derived, kevRow bool) []measure {
 		kevLabel, kevLead = "Known exploited: packages fixed", "of the packages the period's known exploited CVEs affect are fixed by "
 	}
 	kev := measure{key: "kev", label: kevLabel, better: 1,
+		aside: func(d *ReportDistro) int64 { return d.KEVSetAside },
 		value: func(d *ReportDistro) *float64 {
 			if d.KEVFixed+d.KEVOpen == 0 {
 				return nil
@@ -309,6 +350,7 @@ func reportMeasures(unit string, derived, kevRow bool) []measure {
 				return commas(int64(math.Round(v))) + " days", "is long enough for nine in ten of " + possessive(name) + " fixes"
 			}},
 		{key: "fixed", label: fixedLabel, better: 1,
+			aside: func(d *ReportDistro) int64 { return d.SetAside },
 			value: func(d *ReportDistro) *float64 {
 				if d.Fixed+d.Open == 0 {
 					return nil
@@ -327,6 +369,7 @@ func reportMeasures(unit string, derived, kevRow bool) []measure {
 				return "Every fix dated", name + " publishes when each fix shipped, so its time to fix can be checked in its own feed"
 			}},
 		{key: "status", label: "Gives a status for open CVEs", better: 1, shared: true,
+			aside: func(d *ReportDistro) int64 { return d.SetAsideNow },
 			value: func(d *ReportDistro) *float64 {
 				switch {
 				case d.OpenNow == 0:
@@ -391,6 +434,23 @@ var derivedHow = map[string]string{
 // distribution's own statement, by its open_list_source rule. The statuses on
 // such a list are not the distribution's. As matchedHow in the web app.
 var matchedOpenSources = map[string]bool{"alpine_tracker": true}
+
+// The records vulnviz reads upstream lifecycles from, by a distribution's
+// lifecycle_source rule, as a reader knows them.
+var lifecycleSources = map[string]string{"endoflife_date": "endoflife.date"}
+
+// lifecycleSource reads from a distribution's published rules which record
+// tells vulnviz whether upstream has ended a version; empty when none does.
+func lifecycleSource(rules json.RawMessage) string {
+	var r struct {
+		LifecycleSource string `json:"lifecycle_source"`
+	}
+	_ = json.Unmarshal(rules, &r)
+	if name, ok := lifecycleSources[r.LifecycleSource]; ok {
+		return name
+	}
+	return r.LifecycleSource
+}
 
 // feedTraits reads from a distribution's published rules whether vulnviz
 // derives its fix dates, from what, and whether its open list is a match.
@@ -460,6 +520,7 @@ func (s *Server) report(ctx context.Context, rp reportParams) (*Report, error) {
 		}
 		rd := ReportDistro{ID: d.ID, Name: d.Name}
 		rd.DerivedDates, rd.How, rd.MatchedOpen = feedTraits(d.Rules)
+		rd.LifecycleSource = lifecycleSource(d.Rules)
 		// The report is as fresh as the feed loaded longest ago.
 		if d.LastIngest != nil && (r.DataAsOf == nil || d.LastIngest.Before(*r.DataAsOf)) {
 			t := *d.LastIngest
@@ -513,6 +574,7 @@ func (s *Server) report(ctx context.Context, rp reportParams) (*Report, error) {
 		if i, ok := at[o.Distro]; ok {
 			r.Distros[i].Fixed += o.Fixed
 			r.Distros[i].Open += o.Open
+			r.Distros[i].SetAside += o.SetAside
 		}
 	}
 	open, err := s.backlog(ctx, rp.params)
@@ -520,7 +582,13 @@ func (s *Server) report(ctx context.Context, rp reportParams) (*Report, error) {
 		return nil, err
 	}
 	for _, o := range open {
-		if i, ok := at[o.Distro]; ok {
+		i, ok := at[o.Distro]
+		switch {
+		case !ok:
+		case o.SetAside:
+			// Not open, so no part of how much of what is open has a status.
+			r.Distros[i].SetAsideNow += o.N
+		default:
 			r.Distros[i].OpenNow += o.N
 			if o.State != "" {
 				r.Distros[i].WithStatus += o.N
@@ -536,7 +604,7 @@ func (s *Server) report(ctx context.Context, rp reportParams) (*Report, error) {
 		}
 		for _, k := range kev {
 			if i, ok := at[k.Distro]; ok {
-				r.Distros[i].KEVFixed, r.Distros[i].KEVOpen = k.Fixed, k.Open
+				r.Distros[i].KEVFixed, r.Distros[i].KEVOpen, r.Distros[i].KEVSetAside = k.Fixed, k.Open, k.SetAside
 			}
 		}
 		if rp.Unit != "cve" {
@@ -548,7 +616,8 @@ func (s *Server) report(ctx context.Context, rp reportParams) (*Report, error) {
 		}
 		for _, k := range kev {
 			if i, ok := at[k.Distro]; ok {
-				r.Distros[i].KEVCVEs = k.Listed
+				// What the feed lists, whether or not it is counted.
+				r.Distros[i].KEVCVEs = k.Listed + k.SetAside
 			}
 		}
 	}
@@ -613,6 +682,7 @@ func (r *Report) compose(rp reportParams) {
 				continue
 			}
 			c.Value, c.Text, c.Derived = v, m.text(*v), m.timed && d.DerivedDates
+			c.SetAside = m.aside != nil && m.aside(d) > 0
 			rv := m.round(*v)
 			rounded[i] = &rv
 			have++
@@ -654,9 +724,7 @@ func (r *Report) compose(rp reportParams) {
 						if m.shared {
 							t = strings.ToLower(t)
 						}
-						if c.Derived {
-							t += "*"
-						}
+						t += marks(c.Derived, c.SetAside)
 						versus, figures = append(versus, d.Name+": "+t), append(figures, t)
 					}
 					text := strings.Join(versus, versusSep)
@@ -671,7 +739,7 @@ func (r *Report) compose(rp reportParams) {
 							text = "The others: " + figures[0]
 						}
 					}
-					leads[m.key] = ReportLead{Measure: m.key, Value: value, Label: label, Versus: text, Derived: row.Cells[0].Derived}
+					leads[m.key] = ReportLead{Measure: m.key, Value: value, Label: label, Versus: text, Derived: row.Cells[0].Derived, SetAside: row.Cells[0].SetAside}
 				}
 			}
 		}
@@ -730,6 +798,9 @@ func (r *Report) notes(rp reportParams) []string {
 			notes = append(notes, listOf(names)+" "+verb+" which package version fixed each CVE but not when, so no time to fix is shown here.")
 		}
 	}
+	if n := r.setAsideNote(); n != "" {
+		notes = append(notes, n)
+	}
 	if n := r.kevNote(); n != "" {
 		notes = append(notes, n)
 	}
@@ -743,6 +814,59 @@ func (r *Report) notes(rp reportParams) []string {
 		src += "; " + feeds + " last collected " + r.DataAsOf.UTC().Format("2 January 2006")
 	}
 	return append(notes, src+".")
+}
+
+// setAsideNote says what the double dagger marks: that for a distribution
+// whose upstream lifecycles are on record, what is unfixed in an ended
+// version is in neither count, how much that is, where the record comes from,
+// and that the others in the report have no such record, so that the reader
+// can weigh the comparison. It is empty when nothing in the report was set
+// aside.
+//
+// It is kept short: the widest report has seven distributions and four notes
+// before this one, and still has to fit a page.
+func (r *Report) setAsideNote() string {
+	var with, without, sources, counts []string
+	of := "the period's affected packages"
+	if r.Unit == "cve" {
+		of = "the period's CVEs"
+	}
+	for _, d := range r.Distros {
+		if d.LifecycleSource == "" {
+			without = append(without, d.Name)
+			continue
+		}
+		if d.SetAside+d.SetAsideNow+d.KEVSetAside == 0 {
+			continue
+		}
+		with = append(with, d.Name)
+		if !slices.Contains(sources, d.LifecycleSource) {
+			sources = append(sources, d.LifecycleSource)
+		}
+		counts = append(counts, d.Name+" "+commas(d.SetAside)+" of "+of+" and "+commas(d.SetAsideNow)+" of any age")
+	}
+	if len(with) == 0 {
+		return ""
+	}
+	if len(with) == 1 {
+		counts[0] = strings.TrimPrefix(counts[0], with[0]+" ")
+	}
+	per := " (per " + listOf(sources) + ", not the feed)"
+	n := setAsideMark + " For " + listOf(with) + ", an unfixed package built from a version its upstream project has ended" + per + " is counted neither as fixed nor as open: "
+	if r.Unit == "cve" {
+		n = setAsideMark + " For " + listOf(with) + ", packages built from a version their upstream project has ended" + per +
+			" are left out while unfixed, and a CVE unfixed only in those is counted neither as fixed nor as open: "
+	}
+	n += strings.Join(counts, "; ") + "."
+	switch {
+	case len(without) == 1:
+		n += " vulnviz has no such record for " + without[0] + ", so all of its unfixed packages count as open."
+	case len(without) == 2:
+		n += " vulnviz has no such record for " + listOf(without) + ", so all of their unfixed packages count as open."
+	case len(without) > 2:
+		n += " vulnviz has no such record for the others, so all of their unfixed packages count as open."
+	}
+	return n
 }
 
 // kevNote says what "known exploited" means in the report, and how many such

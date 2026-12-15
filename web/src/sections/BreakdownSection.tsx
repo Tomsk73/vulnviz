@@ -5,8 +5,9 @@ import { Drill } from '../browse'
 import { outcomeSeries } from '../palette'
 import { days, int, share } from '../format'
 import { Section } from './Section'
+import { setsAside } from './Derived'
 
-type SortKey = 'name' | 'affected' | 'fixed' | 'open' | 'oldest' | 'fixes' | 'median' | 'p90'
+type SortKey = 'name' | 'affected' | 'fixed' | 'open' | 'set_aside' | 'oldest' | 'fixes' | 'median' | 'p90'
 
 /** Fixed against still open as a thin two-part bar, with the open share beside it. */
 function OpenShare({ r }: { r: BreakdownRow }) {
@@ -34,6 +35,8 @@ export function BreakdownSection({ f, d, by, onDrill, update }: {
   const pageSize = byPackage ? 25 : 50
   // A feed that lists nothing as open has nothing to rank by it.
   const fixesOnly = d.fixed_packages > 0 && d.open_packages === 0
+  // Where upstream lifecycles are on record, what is unfixed in an ended version is in none of the counts and has a column of its own.
+  const aside = setsAside(d)
   const [sort, setSort] = useState<SortKey>(byPackage && !fixesOnly ? 'open' : 'affected')
   const [dir, setDir] = useState<'asc' | 'desc'>('desc')
   const [page, setPage] = useState(0)
@@ -63,6 +66,7 @@ export function BreakdownSection({ f, d, by, onDrill, update }: {
     { key: 'open', label: 'Still open', num: true, sortable: true },
     { key: 'share', label: 'Share open' },
     { key: 'oldest', label: 'Oldest open', title: 'Days since the publication of the oldest CVE still open', num: true, sortable: true },
+    ...(aside ? [{ key: 'set_aside' as const, label: 'Version EOL', title: 'Unfixed in a version upstream has ended: not counted as affected, fixed or still open', num: true, sortable: true }] : []),
     { key: 'fixes', label: 'Fixes timed', title: 'Fixes with a real fix date, shipped after the CVE was published', num: true, sortable: true },
     { key: 'median', label: 'Median days', title: 'Median days from the CVE\'s publication to the fix', num: true, sortable: true },
     { key: 'p90', label: 'p90 days', title: '90th percentile of days to fix', num: true, sortable: true },
@@ -120,6 +124,14 @@ export function BreakdownSection({ f, d, by, onDrill, update }: {
                   </td>
                   <td><OpenShare r={r} /></td>
                   <td className="num">{r.oldest_open_days != null ? days(r.oldest_open_days, 0) : <span className="more">–</span>}</td>
+                  {aside && (
+                    <td className="num">
+                      {r.set_aside === 0 ? <span className="more">–</span>
+                        : byPackage
+                          ? <button type="button" className="link" title={`List what is unfixed in ${r.key}, a version upstream has ended`} onClick={() => onDrill({ status: 'open', pkg: r.key, lifecycle: 'eol' })}>{int(r.set_aside)}</button>
+                          : int(r.set_aside)}
+                    </td>
+                  )}
                   <td className="num" title={r.before_publication > 0 ? `${int(r.before_publication)} more already fixed when the CVE was published` : undefined}>
                     {byPackage && timed > 0
                       ? <button type="button" className="link" title={`List the timed fixes of ${r.key}`} onClick={() => onDrill({ status: 'timed', pkg: r.key, min: '0' })}>{int(timed)}</button>
@@ -149,6 +161,7 @@ export function BreakdownSection({ f, d, by, onDrill, update }: {
         Fixed, still open and oldest open count what a vulnerability scanner reports for the CVEs published in the date range. Fixes timed, median and p90
         are time to fix as in the rest of the page: fixes with a real fix date, placed in the range by the month basis and CVE scope.
         {byCve && ` A CVE is timed at its first fix, so it can have a timed fix and still be open in another ${byPackage ? 'release' : 'package'}.`}
+        {aside && ` Version EOL counts what is unfixed in ${byPackage ? 'a package' : 'packages'} built from a version the upstream project has ended: it is left out of the affected, fixed and still open counts.`}
       </p>
     </Section>
   )

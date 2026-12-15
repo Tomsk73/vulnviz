@@ -1,5 +1,6 @@
 import { DistroInfo } from '../api'
 import { Filters } from '../filters'
+import { int } from '../format'
 
 // How vulnviz derives fix times for feeds that publish none, keyed by the
 // distro's fix_time_source. Shown as a footnote when derived times are on.
@@ -52,6 +53,49 @@ export function MatchedNote({ matched }: { matched: DistroInfo[] }) {
       <ul>
         {matched.map(d => <li key={d.id}><b>{d.name}</b>: {matchedHow[d.rules.open_list_source!]}</li>)}
       </ul>
+    </div>
+  )
+}
+
+/**
+ * Whether what a distribution leaves unfixed in a version upstream has ended is set aside, not counted
+ * as open. It is where vulnviz has a record of upstream lifecycles to tell such versions by.
+ */
+export function setsAside(d: DistroInfo | undefined): boolean {
+  return !!d?.rules.lifecycle_source
+}
+
+/** The character that marks a name or figure whose counts leave those out, for chart labels that are plain text. */
+export const setAsideSign = '‡'
+
+/** The double dagger beside a name or figure whose counts leave out what is unfixed in ended versions. */
+export function SetAsideMark() {
+  return <span className="matched-mark" title="Unfixed packages in versions upstream has ended are not counted as open">{setAsideSign}</span>
+}
+
+/**
+ * The footnote the double dagger refers to: whose unfixed packages are left out, how many that is in the
+ * figures above, and where to list them. items are the distributions with any left out; others says
+ * whether the figures above also show distributions with no record of upstream lifecycles.
+ */
+export function SetAsideNote({ items, byCve, others, onList }: { items: { d: DistroInfo; n: number }[]; byCve: boolean; others: boolean; onList: (id: string) => void }) {
+  const names = listOf(items.map(i => i.d.name))
+  return (
+    <div className="rank-foot derived-note">
+      <p><b><span className="matched-mark">{setAsideSign}</span> Version EOL, not counted as open.</b> An unfixed {names} package built from a version the upstream project has ended
+        is counted neither as fixed nor as open{byCve && ', and a CVE unfixed only in such packages is left out with them'}. No upstream fix will come for that version; the remedy is a newer one.
+        What has a fix in such a version still counts as fixed.
+        {' '}Left out above:{' '}
+        {items.map((i, k) => (
+          <span key={i.d.id}>
+            {k > 0 && ', '}
+            {items.length > 1 && `${i.d.name} `}
+            <button type="button" className="link" onClick={() => onList(i.d.id)} title={`List what ${i.d.name} has unfixed in versions upstream has ended`}>
+              {int(i.n)} {byCve ? (i.n === 1 ? 'CVE' : 'CVEs') : (i.n === 1 ? 'package' : 'packages')}
+            </button>
+          </span>
+        ))}.
+        {others && ' vulnviz has no record of upstream lifecycles for the other distributions, so every unfixed package of theirs counts as open.'}</p>
     </div>
   )
 }

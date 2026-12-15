@@ -34,7 +34,10 @@ func TestKnownExploitedFilter(t *testing.T) {
 					if got := strings.Contains(countQ, "AND "+kevOnly); got != kev {
 						t.Errorf("%s: known exploited predicate in the count = %v\n%s", url, got, countQ)
 					}
-					if n := strings.Count(pageQ, kevOnly) - strings.Count(countQ, kevOnly); n != 1 {
+					if strings.Count(pageQ, kevOnly) != strings.Count(countQ, kevOnly) {
+						t.Errorf("%s: the page and the count select differently\n%s", url, pageQ)
+					}
+					if n := strings.Count(pageQ, "("+kevFlag+")"); n != 1 || strings.Contains(countQ, kevFlag) {
 						t.Errorf("%s: the page marks known exploited rows %d times\n%s", url, n, pageQ)
 					}
 				}
@@ -137,6 +140,10 @@ func TestKnownExploitedWhen(t *testing.T) {
 				want := "EXISTS (SELECT 1 FROM kev k WHERE k.cve_id = f.cve_id AND " + kevWhen[when] + ")"
 				if strings.Count(countQ, want) != 1 || strings.Count(pageQ, want) != 1 {
 					t.Errorf("%s: want the test once in each statement\n%s", url, pageQ)
+				}
+				// Asked for or not, the list is of known exploited CVEs, and reads them as the filter does.
+				if !strings.Contains(countQ, "AND "+kevOnly) || !strings.Contains(pageQ, "AND "+kevOnly) {
+					t.Errorf("%s: the source is not narrowed to known exploited CVEs\n%s", url, pageQ)
 				}
 			}
 		}

@@ -13,6 +13,8 @@
 // shipped and carry a real date: each package's fix, or a CVE's first fix.
 // What is fixed and what is still open is counted over everything a scanner
 // reports, and there a CVE is fixed only once every affected package is.
+// One kind of unfixed package is set aside from those counts: one built from
+// a version its upstream project has ended (see SetAsideSQL).
 //
 // A fix date is either published by the distribution's own feed or derived by
 // vulnviz from public records outside it (the fix_times table). Derived dates
@@ -88,6 +90,28 @@ func StateRank(name string) int {
 // count as being in one.
 const LifecycleRankSQL = `CASE lifecycle WHEN '` + lifecycle.Current + `' THEN 1 WHEN '` + lifecycle.EOL + `' THEN 3 ELSE 2 END`
 
+// An unfixed package built from a version its upstream project has ended is
+// set aside: a scanner reports it and it stays on record, but it does not
+// count as open. Upstream will not fix that version, so what remains is to
+// move to a newer one. Only what is unfixed is set aside: a package that has
+// a fix counts as fixed whatever became of its version since. Only a
+// distribution with a lifecycle source has such packages (Chainguard); for
+// every other one nothing is set aside.
+//
+// SetAsideSQL is true of a fact a scanner reports that is left out on that
+// ground. CountedSQL is true of a fact that takes part in the counts of fixed
+// and open: a scanner reports it and it is not set aside. It tests for the
+// unfixed itself, not only for the lifecycle, so that a fix is kept even if
+// fixed facts come to carry a lifecycle one day (today only open ones do).
+// Both read a package and a CVE alike, because RollupCols gives a CVE the
+// lifecycle "eol" exactly when nothing but set-aside packages keeps it open.
+// So the unfixed facts fall into three: counted, set aside, and not reported
+// by a scanner.
+const (
+	SetAsideSQL = `(status = 'open' AND scanner_visible AND lifecycle = '` + lifecycle.EOL + `')`
+	CountedSQL  = `(scanner_visible AND NOT (status = 'open' AND lifecycle = '` + lifecycle.EOL + `'))`
+)
+
 // Lifecycle returns the lifecycle a filter value names, and whether it names
 // one. The API spells the lifecycle that is not known "unknown".
 func Lifecycle(name string) (string, bool) {
@@ -101,31 +125,40 @@ func Lifecycle(name string) (string, bool) {
 }
 
 // AffectedRowsSQL counts what became of the facts a scanner reports: per
-// distribution, month of CVE publication and severity, how many are fixed and
-// how many still open. %s is the source of the facts. agg_affected stores
-// exactly these rows for every unit, so the default views need not scan the
-// facts.
+// distribution, month of CVE publication and severity, how many are fixed,
+// how many still open, and how many were set aside and so are in neither
+// count. %s is the source of the facts. agg_affected stores exactly these
+// rows for every unit, so the default views need not scan the facts.
 const AffectedRowsSQL = `SELECT distro, date_trunc('month', cve_published AT TIME ZONE 'UTC')::date AS month, severity,
-	       count(*) FILTER (WHERE status = 'fixed') AS fixed, count(*) FILTER (WHERE status = 'open') AS open
+	       count(*) FILTER (WHERE status = 'fixed') AS fixed,
+	       count(*) FILTER (WHERE status = 'open' AND ` + CountedSQL + `) AS open,
+	       count(*) FILTER (WHERE ` + SetAsideSQL + `) AS set_aside
 	FROM %s f WHERE scanner_visible GROUP BY 1, 2, 3`
 
-// The rows of one CVE that decide its status: an unfixed package a scanner
-// reports, failing that any unfixed row.
+// The rows of one CVE that decide its status, in the order they are asked: an
+// unfixed package that counts (a scanner reports it and it is not set aside),
+// failing that an unfixed package a scanner reports, failing that any unfixed
+// row. openFirst sorts a CVE's rows that way.
 const (
-	openSeen = `(status = 'open' AND scanner_visible)`
-	openAny  = `(status = 'open')`
+	openCounted = `(status = 'open' AND ` + CountedSQL + `)`
+	openSeen    = `(status = 'open' AND scanner_visible)`
+	openAny     = `(status = 'open')`
+	openFirst   = openCounted + ` DESC, ` + openSeen + ` DESC, ` + openAny + ` DESC`
 )
 
 // RollupCols is the select list that reduces the fact_cve_pkg rows of one CVE
 // and distribution (GROUP BY distro, cve_id) to a fact_cve row, in fact_cve's
 // column order after distro and cve_id.
 //
-// A CVE is open while any package a scanner reports is unfixed, and fixed
-// once every such package has a fix: it then took as long as its slowest
-// package, and has a fix date only when every one of its fixes has. Rows a
-// scanner does not report (see HiddenStates) only count when the CVE has
-// nothing else, so a CVE fixed where it is known to apply is not held open by
-// a release where that is still undetermined.
+// A CVE is open while any package that counts is unfixed, and fixed once
+// every such package has a fix: it then took as long as its slowest package,
+// and has a fix date only when every one of its fixes has. Rows that do not
+// count only decide when the CVE has nothing else: a release where it is
+// still undetermined whether the CVE applies (see HiddenStates), and a
+// package in a version upstream has ended (see SetAsideSQL). So a CVE fixed
+// where it is known to apply, and in every version upstream still maintains,
+// is not held open by those; and a CVE that is unfixed only in ended versions
+// is itself set aside, neither fixed nor counted as open.
 //
 // The first_fix columns are what time to fix is measured on: the earliest
 // fix of the CVE that carries a real date, in any package or release, whether
@@ -135,35 +168,36 @@ const (
 // packages was derived outside the feed (see DerivedSQL), so that the CVE
 // reads differently when derived dates are left out.
 //
-// lifecycle is that of the packages the CVE's status comes from: the unfixed
-// packages with the least settled status. One of them in a version upstream
-// still maintains makes the CVE 'current'; it is 'eol' only when every one of
-// them is in a version upstream has ended.
+// state and lifecycle are those of the packages the CVE's status comes from:
+// the unfixed packages that count, and among them the ones with the least
+// settled status. One of those in a version upstream still maintains makes
+// the CVE 'current'. A CVE is 'eol' only when it is set aside.
 var RollupCols = `
-	CASE WHEN bool_or(` + openSeen + `) THEN 'open' WHEN bool_or(status = 'fixed') THEN 'fixed' ELSE 'open' END AS status,
+	CASE WHEN bool_or(` + openCounted + `) THEN 'open' WHEN bool_or(status = 'fixed') THEN 'fixed' ELSE 'open' END AS status,
 	bool_or(scanner_visible) AS scanner_visible,
-	(array_agg(advisory_id ORDER BY ` + openSeen + ` DESC, ` + openAny + ` DESC, fix_time DESC NULLS LAST, advisory_id))[1] AS advisory_id,
-	(array_agg(kind ORDER BY ` + openSeen + ` DESC, ` + openAny + ` DESC, fix_time DESC NULLS LAST, advisory_id))[1] AS kind,
+	(array_agg(advisory_id ORDER BY ` + openFirst + `, fix_time DESC NULLS LAST, advisory_id))[1] AS advisory_id,
+	(array_agg(kind ORDER BY ` + openFirst + `, fix_time DESC NULLS LAST, advisory_id))[1] AS kind,
 	min(cve_published) AS cve_published,
-	CASE WHEN NOT bool_or(` + openSeen + `) AND bool_or(status = 'fixed') AND bool_and(fix_time IS NOT NULL) FILTER (WHERE status = 'fixed')
+	CASE WHEN NOT bool_or(` + openCounted + `) AND bool_or(status = 'fixed') AND bool_and(fix_time IS NOT NULL) FILTER (WHERE status = 'fixed')
 	     THEN max(fix_time) END AS fix_time,
-	CASE WHEN bool_or(` + openSeen + `) THEN max(days) FILTER (WHERE ` + openSeen + `)
+	CASE WHEN bool_or(` + openCounted + `) THEN max(days) FILTER (WHERE ` + openCounted + `)
 	     WHEN NOT bool_or(status = 'fixed') THEN max(days)
 	     WHEN bool_and(fix_time IS NOT NULL) FILTER (WHERE status = 'fixed') THEN max(days) FILTER (WHERE status = 'fixed') END AS days,
 	min(severity) AS severity, min(severity_source) AS severity_source, max(cvss_score) AS cvss_score,
-	CASE WHEN bool_or(` + openSeen + `) THEN ` + StateOfRankSQL(`min(`+StateRankSQL+`) FILTER (WHERE `+openSeen+`)`) + `
+	CASE WHEN bool_or(` + openCounted + `) THEN ` + StateOfRankSQL(`min(`+StateRankSQL+`) FILTER (WHERE `+openCounted+`)`) + `
 	     WHEN bool_or(status = 'fixed') THEN ''
+	     WHEN bool_or(` + openSeen + `) THEN ` + StateOfRankSQL(`min(`+StateRankSQL+`) FILTER (WHERE `+openSeen+`)`) + `
 	     ELSE ` + StateOfRankSQL(`min(`+StateRankSQL+`) FILTER (WHERE `+openAny+`)`) + ` END AS state,
-	CASE WHEN bool_or(` + openSeen + `) OR NOT bool_or(status = 'fixed')
-	     THEN (array_agg(state_note ORDER BY ` + openSeen + ` DESC, ` + openAny + ` DESC, ` + StateRankSQL + `))[1] END AS state_note,
+	CASE WHEN bool_or(` + openCounted + `) OR NOT bool_or(status = 'fixed')
+	     THEN (array_agg(state_note ORDER BY ` + openFirst + `, ` + StateRankSQL + `))[1] END AS state_note,
 	(count(*) FILTER (WHERE package <> ''))::int AS packages,
 	(count(*) FILTER (WHERE package <> '' AND status = 'open'))::int AS open_packages,
 	min(fix_time) AS first_fix_time,
 	min(days) FILTER (WHERE fix_time IS NOT NULL) AS first_fix_days,
 	(array_agg(advisory_id ORDER BY fix_time, advisory_id) FILTER (WHERE fix_time IS NOT NULL))[1] AS first_fix_advisory,
 	bool_or(fix_time_derived) AS fix_time_derived,
-	CASE WHEN bool_or(` + openSeen + `) OR NOT bool_or(status = 'fixed')
-	     THEN (array_agg(lifecycle ORDER BY ` + openSeen + ` DESC, ` + openAny + ` DESC, ` + StateRankSQL + `, ` + LifecycleRankSQL + `))[1]
+	CASE WHEN bool_or(` + openCounted + `) OR NOT bool_or(status = 'fixed')
+	     THEN (array_agg(lifecycle ORDER BY ` + openFirst + `, ` + StateRankSQL + `, ` + LifecycleRankSQL + `))[1]
 	     ELSE '' END AS lifecycle`
 
 // CVECols are fact_cve's columns in order: distro and cve_id, then RollupCols.

@@ -36,7 +36,19 @@ type params struct {
 // kevOnly is the predicate that keeps a fact, of a package or of a CVE, whose
 // CVE is in CISA's catalog. The catalog is read as it stands, so a CVE CISA
 // has just listed needs no rebuild of the facts to count.
-const kevOnly = "cve_id IN (SELECT cve_id FROM kev)"
+//
+// It tests the CVE against the catalog read into an array, not with "cve_id
+// IN (SELECT ...)". The catalog's CVEs account for about one package fact in
+// two hundred, but a planner that reads the subquery as a join expects twenty
+// times that and reads the whole of fact_cve_pkg instead: seconds, and a few
+// gigabytes of it where little is cached. The array it looks up through the
+// index on cve_id, which takes milliseconds.
+const kevOnly = "cve_id = ANY(ARRAY(SELECT cve_id FROM kev))"
+
+// kevFlag is the same test as a column of a list. A list of packages works it
+// out for every row it selects, before sorting them and cutting the page, so
+// it must not search the array row by row: this form is a hashed lookup.
+const kevFlag = "cve_id IN (SELECT cve_id FROM kev)"
 
 func parseMonth(s string, end bool) (time.Time, error) {
 	for _, layout := range []string{"2006-01", "2006-01-02"} {

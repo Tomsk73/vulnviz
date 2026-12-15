@@ -63,9 +63,18 @@ spec:
           volumeMounts:
             - { name: data, mountPath: /var/lib/postgresql/data }
             - { name: run, mountPath: /var/run/postgresql }
+            # Parallel queries keep the state their workers share in /dev/shm,
+            # and a container gets 64 MB of it unless it is given more. One
+            # page of the dashboard runs several such queries at once; when
+            # they outgrow it PostgreSQL fails one of them with "could not
+            # resize shared memory segment ... No space left on device" and
+            # the API answers 500. What is used counts toward the memory limit.
+            - { name: shm, mountPath: /dev/shm }
       volumes:
         - name: run
           emptyDir: {}
+        - name: shm
+          emptyDir: { medium: Memory, sizeLimit: 1Gi }
   volumeClaimTemplates:
     - metadata: { name: data }
       spec:

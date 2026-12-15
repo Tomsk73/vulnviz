@@ -9,11 +9,14 @@ function statusText(p: CVEPackage): string {
   return p.state ? `Not fixed: ${openStateLabel[p.state].toLowerCase()}` : 'Not fixed'
 }
 
-/** "Version EOL: Go 1.24 ended upstream 10 Feb 2026", "Current version: Go 1.27 is maintained upstream"; nothing where the lifecycle is not known. */
+/**
+ * "Version EOL: Go 1.24 ended upstream 10 Feb 2026. Not counted as open", "Current version: Go 1.27 is maintained upstream";
+ * nothing where the lifecycle is not known.
+ */
 function lifecycleText(p: CVEPackage): string {
   if (p.status !== 'open' || !p.lifecycle) return ''
   const upstream = p.upstream || 'it'
-  if (p.lifecycle === 'eol') return `Version EOL: ${upstream} ${p.upstream_eol_from ? `ended upstream ${date(p.upstream_eol_from)}` : 'has ended upstream'}`
+  if (p.lifecycle === 'eol') return `Version EOL: ${upstream} ${p.upstream_eol_from ? `ended upstream ${date(p.upstream_eol_from)}` : 'has ended upstream'}${p.set_aside ? '. Not counted as open' : ''}`
   return `Current version: ${upstream} is maintained upstream`
 }
 
@@ -27,7 +30,9 @@ function daysText(p: CVEPackage): string {
 /** One CVE: its record, and for each distribution every package it lists as affected, fixed or not. */
 export function CveCard({ detail, distros, embedded }: { detail: CVEDetail; distros: DistroInfo[]; embedded?: boolean }) {
   const name = (id: string) => distros.find(d => d.id === id)?.name ?? id
-  const open = detail.packages.filter(p => p.status === 'open').length
+  // Unfixed in a version upstream has ended: listed below, but neither fixed nor open.
+  const aside = detail.packages.filter(p => p.set_aside).length
+  const open = detail.packages.filter(p => p.status === 'open').length - aside
   return (
     <div className={`cve-card${embedded ? ' embedded' : ''}`}>
       <h3>{detail.id} <span className={`sev ${detail.severity}`}>{severityLabel[detail.severity]}{detail.cvss_score != null ? ` ${detail.cvss_score}` : ''}</span>{detail.kev && <KevMark long name={detail.kev_name} />}</h3>
@@ -39,7 +44,7 @@ export function CveCard({ detail, distros, embedded }: { detail: CVEDetail; dist
         {detail.cvss_source && <span>Score from {detail.cvss_source}</span>}
         {detail.cwes.length > 0 && <span>{detail.cwes.join(', ')}</span>}
         <span>{detail.state.toLowerCase()}</span>
-        {detail.packages.length > 0 && <span>{detail.packages.length - open} fixed, {open} still open</span>}
+        {detail.packages.length > 0 && <span>{detail.packages.length - open - aside} fixed, {open} still open{aside > 0 && `, ${aside} unfixed in versions upstream has ended`}</span>}
       </div>
       {detail.title && <p><b>{detail.title}</b></p>}
       {detail.description && <p>{detail.description}</p>}

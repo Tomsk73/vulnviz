@@ -103,6 +103,67 @@ func TestRecordLifecycle(t *testing.T) {
 	}
 }
 
+// What is unfixed in a version upstream has ended is in none of the counts,
+// so it is in none of the lists a count opens. It is listed where it is asked
+// for by name, and timed fixes have nothing to do with it.
+func TestRecordSetAside(t *testing.T) {
+	const out = "NOT (status = 'open' AND scanner_visible AND lifecycle = 'eol')"
+	for url, want := range map[string]bool{
+		"?status=open":                                        true,
+		"?status=open&reported=true":                          true,
+		"?status=open&any_date=true":                          true,
+		"?status=all&reported=true":                           true,
+		"?status=fixed&reported=true":                         true,
+		"?status=open&lifecycle=current":                      true,
+		"?status=open&lifecycle=unknown":                      true,
+		"?status=open&lifecycle=eol":                          false,
+		"?status=open&lifecycle=eol&reported=true":            false,
+		"?status=open&lifecycle=eol&any_date=true&kev=1":      false,
+		"?status=timed":                                       false,
+		"?status=open&unit=cve&reported=true":                 true,
+		"?status=open&unit=cve&lifecycle=eol":                 false,
+		"?status=open&unit=cve&package=go-1.21":               true,
+		"?status=open&unit=cve&package=go-1.21&lifecycle=eol": false,
+	} {
+		r := httptest.NewRequest("GET", "/x"+url, nil)
+		p, err := parseParams(r)
+		if err != nil {
+			t.Fatal(err)
+		}
+		rp, err := parseRecordParams(r)
+		if err != nil {
+			t.Fatal(err)
+		}
+		countQ, countArgs, pageQ, pageArgs := recordQueries(p, rp)
+		for _, q := range []string{countQ, pageQ} {
+			if got := strings.Contains(q, out); got != want {
+				t.Errorf("%s: set-aside rows left out = %v, want %v\n%s", url, got, want, q)
+			}
+		}
+		checkBinds(t, url, countQ, countArgs)
+		checkBinds(t, url, pageQ, pageArgs)
+		// Every row says whether it is set aside.
+		if !strings.Contains(pageQ, "lifecycle, (status = 'open' AND scanner_visible AND lifecycle = 'eol'), (") {
+			t.Errorf("%s: no set_aside column in\n%s", url, pageQ)
+		}
+	}
+	// An open CVE names the unfixed packages that count; one that does not
+	// count names every unfixed package, and a timed fix the fixed ones.
+	for url, want := range map[string]string{
+		"?status=open&unit=cve":               "AND x.status = r.status AND (r.status = 'fixed' OR x.counts OR NOT r.counts)",
+		"?status=open&unit=cve&lifecycle=eol": "AND x.status = r.status AND (r.status = 'fixed' OR x.counts OR NOT r.counts)",
+		"?status=timed&unit=cve":              "AND x.status = 'fixed'",
+	} {
+		r := httptest.NewRequest("GET", "/x"+url, nil)
+		p, _ := parseParams(r)
+		rp, _ := parseRecordParams(r)
+		_, _, pageQ, _ := recordQueries(p, rp)
+		if !strings.Contains(pageQ, want) || !strings.Contains(pageQ, "(scanner_visible AND NOT (status = 'open' AND lifecycle = 'eol')) AS counts FROM fact_cve_pkg) x") {
+			t.Errorf("%s: want %q in\n%s", url, want, pageQ)
+		}
+	}
+}
+
 // The source of the rows follows the unit: the package facts, the CVE roll-up
 // as stored, or a fresh roll-up when a release or package filter narrows the
 // packages a CVE is judged on.

@@ -6,7 +6,7 @@ import { Section } from './Section'
 import { HBars } from '../charts/HBars'
 import { Legend } from '../charts/Legend'
 import { DataTable } from '../charts/DataTable'
-import { DerivedMark, MatchedMark, MatchedNote, isMatched, matchedDistros, matchedSign } from './Derived'
+import { DerivedMark, MatchedMark, MatchedNote, SetAsideNote, isMatched, matchedDistros, matchedSign, setAsideSign, setsAside } from './Derived'
 
 /** The mark beside a CVE that is in CISA's Known Exploited Vulnerabilities catalog. */
 export function KevMark({ long, name }: { long?: boolean; name?: string }) {
@@ -114,7 +114,8 @@ export function KevSection({ f, update, distros, selected, onDrill, solo }: {
                 <p className="t-label">Still open{isMatched(d) && <MatchedMark />}</p>
                 <p className="t-value">{int(r.open)}</p>
                 <p className="t-note">
-                  {r.open === 0 ? 'Nothing a scanner would report.' : <>{int(r.open_past_due)} of them past the due date CISA set. <button type="button" className="link" onClick={() => list(id,{ status: 'open' })}>List them</button></>}
+                  {r.open === 0 ? (r.set_aside > 0 ? 'Nothing that counts as open.' : 'Nothing a scanner would report.') : <>{int(r.open_past_due)} of them past the due date CISA set. <button type="button" className="link" onClick={() => list(id,{ status: 'open' })}>List them</button></>}
+                  {r.set_aside > 0 && <span className="t-more">{int(r.set_aside)} more {r.set_aside === 1 ? 'is' : 'are'} unfixed in versions upstream has ended, and not counted. <button type="button" className="link" onClick={() => list(id, { status: 'open', lifecycle: 'eol' })}>List those</button></span>}
                 </p>
               </div>
               <div className="tile">
@@ -152,7 +153,10 @@ export function KevSection({ f, update, distros, selected, onDrill, solo }: {
   const listed = selected.filter(id => (row(id)?.listed ?? 0) > 0)
   const timed = selected.filter(id => (row(id)?.timed ?? 0) > 0)
   const withMedian = timed.filter(id => row(id)!.median != null)
-  const absent = selected.filter(id => !listed.includes(id) && !timed.includes(id)).map(name)
+  // What is unfixed in a version upstream has ended is in none of the counts; the footnote says how many that is.
+  const aside = selected.filter(id => (row(id)?.set_aside ?? 0) > 0).flatMap(id => distros.filter(d => d.id === id)).map(d => ({ d, n: row(d.id)!.set_aside }))
+  const leftOut = (id: string) => aside.some(a => a.d.id === id)
+  const absent = selected.filter(id => !listed.includes(id) && !timed.includes(id) && !leftOut(id)).map(name)
   const matched = matchedDistros(distros, listed)
   const anyDerived = timed.some(derives)
   const groupsOf = (parts: Part[], ids: string[]) => parts.map(p => ({ ...p, values: ids.map(id => p.of(row(id)!)) })).filter(g => g.values.some(v => v > 0))
@@ -168,7 +172,8 @@ export function KevSection({ f, update, distros, selected, onDrill, solo }: {
       table={<DataTable caption="Known exploited CVEs by distribution" rows={tableRows} columns={[
         { key: 'distro', label: 'Distribution' }, count('listed', byCve ? 'CVEs listed' : 'Packages affected'), count('fixed', 'Fixed'), count('open', 'Still open'),
         count('open_past_due', 'Open past due date'), count('timed', 'Timed fixes'), count('by_listing', 'By the day CISA listed it'), count('by_due', 'By CISA’s due date'),
-        count('after_due', 'After the due date'), { key: 'median', label: 'Median days to fix', num: true, format: v => days(v as number | null) }]} />}>
+        count('after_due', 'After the due date'), { key: 'median', label: 'Median days to fix', num: true, format: v => days(v as number | null) },
+        ...(aside.length > 0 ? [count('set_aside', 'Version EOL, not counted')] : [])]} />}>
       {error && <p className="error">Could not load the known exploited figures: {error}</p>}
       {missing}
       {catalog && absent.length > 0 && !loading && <p className="chart-sub" style={{ marginBottom: 12 }}>{absent.join(', ')}: no known exploited CVE published in this range is listed, and no fix of one is timed.</p>}
@@ -179,7 +184,7 @@ export function KevSection({ f, update, distros, selected, onDrill, solo }: {
             <p className="chart-sub">{byCve ? 'Known exploited CVEs' : 'Packages affected by known exploited CVEs'} published {range}, as a vulnerability scanner reports them. Select a segment to list them.</p>
             {listed.length === 0 && !loading
               ? <p className="empty-note">No distribution selected lists a known exploited CVE published in this range.</p>
-              : <HBars title={`Known exploited ${what}, fixed and still open`} categories={listed.map(id => name(id) + (isMatched(info(id)) ? matchedSign : ''))} groups={outcome} mode="stacked"
+              : <HBars title={`Known exploited ${what}, fixed and still open`} categories={listed.map(id => name(id) + (isMatched(info(id)) ? matchedSign : '') + (leftOut(id) ? setAsideSign : ''))} groups={outcome} mode="stacked"
                   selectHint="Select a segment to list them" onSelect={(c, g) => list(listed[c], g != null ? outcome[g].to : { status: 'all' })} />}
             <Legend items={outcome.map(g => ({ label: g.label, color: g.color }))} />
           </div>
@@ -209,6 +214,7 @@ export function KevSection({ f, update, distros, selected, onDrill, solo }: {
           {anyDerived && <p><b>* Fix times not published by the distribution.</b> vulnviz derives them from public records; the note under the ranking at the top of the page says how.</p>}
         </div>
       )}
+      {aside.length > 0 && <SetAsideNote items={aside} byCve={byCve} others={selected.some(id => !setsAside(info(id)))} onList={id => list(id, { status: 'open', lifecycle: 'eol' })} />}
       {matched.length > 0 && <MatchedNote matched={matched} />}
     </Section>
   )

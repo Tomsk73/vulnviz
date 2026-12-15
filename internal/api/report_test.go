@@ -231,6 +231,110 @@ func TestReportStatusOfOpenCVEs(t *testing.T) {
 	}
 }
 
+// Where upstream lifecycles are on record, what is unfixed in an ended version
+// is in neither count. Every figure that leaves something out is marked, and a
+// note says how much, from what record, and who has no such record.
+func TestReportSetAside(t *testing.T) {
+	for rules, want := range map[string]string{
+		`{"fix_time_basis": "component_event", "lifecycle_source": "endoflife_date"}`: "endoflife.date",
+		`{"lifecycle_source": "something_new"}`:                                       "something_new",
+		`{"fix_time_source": "first_seen"}`:                                           "",
+		``:                                                                            "",
+	} {
+		if got := lifecycleSource([]byte(rules)); got != want {
+			t.Errorf("lifecycleSource(%s) = %q, want %q", rules, got, want)
+		}
+	}
+	notes := func(r *Report) string { return strings.Join(r.Notes, " | ") }
+	// The local figures per package, July to December 2026, under the rule.
+	c, e := cg, ech
+	c.LifecycleSource, c.Fixed, c.Open, c.SetAside, c.OpenNow, c.WithStatus, c.SetAsideNow = "endoflife.date", 197256, 21712, 19777, 33678, 33678, 46651
+	r := reportOf("package", true, c, e)
+	fixed, status := cells(r, "fixed"), cells(r, "status")
+	if !fixed[0].SetAside || fixed[1].SetAside || fixed[0].Text != "90%" {
+		t.Errorf("fixed cells %+v", fixed)
+	}
+	if !status[0].SetAside || status[1].SetAside {
+		t.Errorf("status cells %+v", status)
+	}
+	// Time to fix leaves nothing out, so it carries no mark.
+	if m := cells(r, "median"); m[0].SetAside || m[1].SetAside {
+		t.Errorf("median cells %+v", m)
+	}
+	var note string
+	for _, n := range r.Notes {
+		if strings.HasPrefix(n, "‡ ") {
+			note = n
+		}
+	}
+	if want := "‡ For Chainguard, an unfixed package built from a version its upstream project has ended (per endoflife.date, not the feed) is counted neither as fixed nor as open: " +
+		"19,777 of the period's affected packages and 46,651 of any age. vulnviz has no such record for Echo, so all of its unfixed packages count as open."; note != want {
+		t.Errorf("note:\n%s\nwant:\n%s", note, want)
+	}
+	// A headline that rests on such a count says so, and the others' figures beside it do not.
+	for _, l := range r.Leads {
+		if l.Measure == "status" && (!l.SetAside || strings.Contains(l.Versus, "‡")) {
+			t.Errorf("status headline %+v", l)
+		}
+		if l.Measure == "median" && l.SetAside {
+			t.Errorf("median headline %+v", l)
+		}
+	}
+	// Echo's figure beside a headline carries the mark when it is Echo's counts that leave something out.
+	e2 := ech
+	e2.LifecycleSource, e2.SetAside = "endoflife.date", 12
+	r = reportOf("cve", true, cg, e2)
+	if f := cells(r, "fixed"); f[0].SetAside || !f[1].SetAside {
+		t.Errorf("fixed cells %+v", f)
+	}
+	if n := notes(r); !strings.Contains(n, "‡ For Echo, packages built from a version their upstream project has ended (per endoflife.date, not the feed) are left out while unfixed, "+
+		"and a CVE unfixed only in those is counted neither as fixed nor as open: 12 of the period's CVEs and 0 of any age. "+
+		"vulnviz has no such record for Chainguard, so all of its unfixed packages count as open.") {
+		t.Errorf("notes %s", n)
+	}
+	// Several with a record are counted by name; many without one are not listed.
+	c2 := c
+	c2.SetAside, c2.SetAsideNow = 654, 801
+	r = reportOf("cve", true, c2, e2, dhi, cg, ech)
+	if n := notes(r); !strings.Contains(n, "‡ For Chainguard and Echo, packages built") ||
+		!strings.Contains(n, ": Chainguard 654 of the period's CVEs and 801 of any age; Echo 12 of the period's CVEs and 0 of any age. vulnviz has no such record for the others, so") {
+		t.Errorf("notes %s", n)
+	}
+	// Known exploited figures are marked on their own count.
+	k := withKEV(c, 486, 31, 15)
+	k.SetAside, k.SetAsideNow, k.KEVSetAside = 0, 0, 84
+	r = kevReportOf("package", false, kevCatalog, k, withKEV(e, 10, 1, 9))
+	if kc := cells(r, "kev"); !kc[0].SetAside || kc[1].SetAside || cells(r, "fixed")[0].SetAside {
+		t.Errorf("kev cells %+v fixed %+v", kc, cells(r, "fixed"))
+	}
+	// With a record but nothing set aside, nothing is marked and nothing is said.
+	c.SetAside, c.SetAsideNow = 0, 0
+	r = reportOf("package", true, c, e)
+	if cells(r, "fixed")[0].SetAside || cells(r, "status")[0].SetAside || strings.Contains(notes(r), "‡") {
+		t.Errorf("nothing set aside: %+v | %s", cells(r, "fixed"), notes(r))
+	}
+	// Nor where no distribution has a record.
+	if r = reportOf("cve", true, cg, dhi, ech); strings.Contains(notes(r), "‡") || strings.Contains(notes(r), "upstream project has ended") {
+		t.Errorf("no record: %s", notes(r))
+	}
+	// The PDF sets the mark in the table and beside the bar, and the note under them.
+	c.SetAside, c.SetAsideNow = 19777, 46651
+	doc := renderReport(reportOf("package", true, c, e), time.Date(2026, 12, 15, 9, 0, 0, 0, time.UTC))
+	doc.Plain = true
+	var b bytes.Buffer
+	if _, err := doc.WriteTo(&b); err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{`(90%\207) Tj`, `(90% fixed\207) Tj`, `(\207 For Chainguard, an unfixed package`} {
+		if !strings.Contains(b.String(), want) {
+			t.Errorf("the PDF lacks %q", want)
+		}
+	}
+	if strings.Contains(b.String(), `(95% fixed\207) Tj`) {
+		t.Errorf("Echo's bar is marked")
+	}
+}
+
 // Against more than three others a headline names the next best figure, not all of them.
 func TestReportAgainstMany(t *testing.T) {
 	d := func(id string, median float64, derived bool, openNow, withStatus int64) ReportDistro {
@@ -560,6 +664,14 @@ func TestRenderReport(t *testing.T) {
 	sevenOut, n := text(seven)
 	if n != 1 || !strings.Contains(sevenOut, "11 December 2026.) Tj") || !strings.Contains(sevenOut, "(Known exploited: packages fixed) Tj") {
 		t.Errorf("seven distributions take %d pages", n)
+	}
+	// So does the same comparison with something set aside: a mark on three rows and a note of its own.
+	asideWide := append([]ReportDistro{}, sevenWide...)
+	asideWide[0].LifecycleSource, asideWide[0].SetAside, asideWide[0].SetAsideNow, asideWide[0].KEVSetAside = "endoflife.date", 35105, 46651, 88
+	aside := &Report{Unit: "package", Derived: true, KEVCatalog: kevCatalog, DataAsOf: &now, From: "2026-01", To: "2026-12", Distros: asideWide}
+	aside.compose(reportParams{params: params{From: time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC), To: time.Date(2027, 1, 1, 0, 0, 0, 0, time.UTC)}})
+	if asideOut, n := text(aside); n != 1 || !strings.Contains(asideOut, `(\207 For Chainguard,`) {
+		t.Errorf("seven distributions with a set-aside note take %d pages", n)
 	}
 	// With room to spare: the notes of another selection can run a line or two longer.
 	seven.Notes = append(seven.Notes, "One more line.", "And another.")

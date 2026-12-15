@@ -172,22 +172,25 @@ var steps = []struct {
 		ANALYZE fact_cve;`},
 	{"agg_affected", `
 		TRUNCATE agg_affected;
-		INSERT INTO agg_affected (unit, distro, month, severity, fixed, open)
+		INSERT INTO agg_affected (unit, distro, month, severity, fixed, open, set_aside)
 		SELECT 'package', o.* FROM (` + fmt.Sprintf(facts.AffectedRowsSQL, "fact_cve_pkg") + `) o;
-		INSERT INTO agg_affected (unit, distro, month, severity, fixed, open)
+		INSERT INTO agg_affected (unit, distro, month, severity, fixed, open, set_aside)
 		SELECT 'cve', o.* FROM (` + fmt.Sprintf(facts.AffectedRowsSQL, "fact_cve") + `) o;
 		ANALYZE agg_affected;`},
 	{"agg_distro", `
 		TRUNCATE agg_distro;
-		INSERT INTO agg_distro (distro, fixed_cves, open_cves, unreported_cves, fixed_packages, dated_packages, open_packages, first_dated_fix, last_dated_fix)
-		SELECT c.distro, c.fixed, c.open, c.unreported, k.fixed, k.dated, k.open, k.first_fix, k.last_fix
+		INSERT INTO agg_distro (distro, fixed_cves, open_cves, unreported_cves, fixed_packages, dated_packages, open_packages, first_dated_fix, last_dated_fix,
+		                        set_aside_cves, set_aside_packages)
+		SELECT c.distro, c.fixed, c.open, c.unreported, k.fixed, k.dated, k.open, k.first_fix, k.last_fix, c.set_aside, k.set_aside
 		FROM (SELECT distro, count(*) FILTER (WHERE status = 'fixed') AS fixed,
-		             count(*) FILTER (WHERE status = 'open' AND scanner_visible) AS open,
-		             count(*) FILTER (WHERE status = 'open' AND NOT scanner_visible) AS unreported
+		             count(*) FILTER (WHERE status = 'open' AND ` + facts.CountedSQL + `) AS open,
+		             count(*) FILTER (WHERE status = 'open' AND NOT scanner_visible) AS unreported,
+		             count(*) FILTER (WHERE ` + facts.SetAsideSQL + `) AS set_aside
 		      FROM fact_cve GROUP BY distro) c
 		JOIN (SELECT distro, count(*) FILTER (WHERE status = 'fixed') AS fixed,
 		             count(*) FILTER (WHERE status = 'fixed' AND fix_time IS NOT NULL) AS dated,
-		             count(*) FILTER (WHERE status = 'open' AND scanner_visible) AS open,
+		             count(*) FILTER (WHERE status = 'open' AND ` + facts.CountedSQL + `) AS open,
+		             count(*) FILTER (WHERE ` + facts.SetAsideSQL + `) AS set_aside,
 		             min(fix_time) AS first_fix, max(fix_time) AS last_fix
 		      FROM fact_cve_pkg GROUP BY distro) k ON k.distro = c.distro;`},
 	{"agg_cves_monthly", `

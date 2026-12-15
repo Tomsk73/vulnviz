@@ -9,7 +9,7 @@ import { Section } from './Section'
 import { StackedColumns } from '../charts/StackedColumns'
 import { Legend } from '../charts/Legend'
 import { DataTable } from '../charts/DataTable'
-import { MatchedMark, MatchedNote, isMatched, matchedDistros } from './Derived'
+import { MatchedMark, MatchedNote, SetAsideMark, SetAsideNote, isMatched, matchedDistros, setsAside } from './Derived'
 
 /**
  * What became of the CVEs published in each month: how many of the CVEs (or
@@ -26,16 +26,18 @@ export function OutcomeSection({ f, distros, selected, onDrill, solo }: { f: Fil
   const series = split === 'outcome' ? [...outcomeSeries] : sevs.map(s => ({ key: s, label: severityLabel[s], color: severityColor(s) }))
 
   const perDistro = useMemo(() => {
-    const out: Record<string, { values: Record<string, Record<string, number>>; fixed: number; open: number }> = {}
+    const out: Record<string, { values: Record<string, Record<string, number>>; fixed: number; open: number; aside: number }> = {}
     for (const r of data?.rows ?? []) {
-      const d = (out[r.distro] ??= { values: {}, fixed: 0, open: 0 })
+      const d = (out[r.distro] ??= { values: {}, fixed: 0, open: 0, aside: 0 })
       const m = (d.values[r.month] ??= {})
       if (split === 'outcome') { m.fixed = (m.fixed ?? 0) + r.fixed; m.open = (m.open ?? 0) + r.open }
       else m[r.severity] = (m[r.severity] ?? 0) + r.fixed + r.open
-      d.fixed += r.fixed; d.open += r.open
+      // What is unfixed in a version upstream has ended is in neither count; it is stated under the chart.
+      d.fixed += r.fixed; d.open += r.open; d.aside += r.set_aside
     }
     return out
   }, [data, split])
+  const aside = distros.filter(d => selected.includes(d.id) && (perDistro[d.id]?.aside ?? 0) > 0).map(d => ({ d, n: perDistro[d.id].aside }))
   const globalMax = useMemo(() => {
     let m = 0
     for (const d of Object.values(perDistro)) for (const mo of Object.values(d.values)) m = Math.max(m, Object.values(mo).reduce((a, b) => a + b, 0))
@@ -44,7 +46,7 @@ export function OutcomeSection({ f, distros, selected, onDrill, solo }: { f: Fil
 
   const byCve = f.unit === 'cve'
   const tableRows = (data?.rows ?? []).map(r => ({
-    distro: distros.find(d => d.id === r.distro)?.name ?? r.distro, month: monthLabel(r.month), severity: severityLabel[r.severity], fixed: r.fixed, open: r.open,
+    distro: distros.find(d => d.id === r.distro)?.name ?? r.distro, month: monthLabel(r.month), severity: severityLabel[r.severity], fixed: r.fixed, open: r.open, set_aside: r.set_aside,
   }))
 
   return (
@@ -63,7 +65,8 @@ export function OutcomeSection({ f, distros, selected, onDrill, solo }: { f: Fil
         </>
       }
       table={<DataTable caption="Fixed and still open by CVE month" rows={tableRows} columns={[...(solo ? [] : [{ key: 'distro', label: 'Distribution' }]), { key: 'month', label: 'CVE published' }, { key: 'severity', label: 'Severity' },
-        { key: 'fixed', label: 'Fixed', num: true, format: v => int(v as number) }, { key: 'open', label: 'Still open', num: true, format: v => int(v as number) }]} />}>
+        { key: 'fixed', label: 'Fixed', num: true, format: v => int(v as number) }, { key: 'open', label: 'Still open', num: true, format: v => int(v as number) },
+        ...(aside.length > 0 ? [{ key: 'set_aside', label: 'Version EOL, not counted', num: true, format: (v: unknown) => int(v as number) }] : [])]} />}>
       {error && <p className="error">Could not load the monthly counts: {error}</p>}
       <Legend items={series.map(s => ({ label: s.label, color: s.color }))} />
       <div className="grid-multiples">
@@ -73,9 +76,9 @@ export function OutcomeSection({ f, distros, selected, onDrill, solo }: { f: Fil
           const total = (c?.fixed ?? 0) + (c?.open ?? 0)
           return (
             <div key={id} className={`chart${loading ? ' loading' : ''}`}>
-              {!solo && <p className="chart-title"><DistroLink id={id} title={`Open ${d?.name ?? id}'s page`}>{d?.name ?? id}</DistroLink>{isMatched(d) && <MatchedMark />}</p>}
+              {!solo && <p className="chart-title"><DistroLink id={id} title={`Open ${d?.name ?? id}'s page`}>{d?.name ?? id}</DistroLink>{isMatched(d) && <MatchedMark />}{(c?.aside ?? 0) > 0 && <SetAsideMark />}</p>}
               <p className="chart-sub">
-                {int(total)} {unitNoun(f, total)}{total > 0 && <>: {int(c.fixed)} fixed, {int(c.open)} still open. Select a month to list them.</>}
+                {int(total)} {unitNoun(f, total)}{total > 0 && <>: {int(c.fixed)} fixed, {int(c.open)} still open{solo && c.aside > 0 && <SetAsideMark />}. Select a month to list them.</>}
               </p>
               {total === 0 && !loading
                 ? <p className="empty-note">Nothing listed as affected by a CVE published in this range.</p>
@@ -85,6 +88,8 @@ export function OutcomeSection({ f, distros, selected, onDrill, solo }: { f: Fil
           )
         })}
       </div>
+      {aside.length > 0 && <SetAsideNote items={aside} byCve={byCve} others={selected.some(id => !setsAside(distros.find(d => d.id === id)))}
+        onList={id => onDrill({ status: 'open', distro: id, lifecycle: 'eol' })} />}
       {!solo && matchedDistros(distros, selected).length > 0 && <MatchedNote matched={matchedDistros(distros, selected)} />}
     </Section>
   )

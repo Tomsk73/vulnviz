@@ -25,6 +25,7 @@ web/node_modules/.package-lock.json: web/package-lock.json
 
 db-up:            ## Start a local PostgreSQL (Chainguard image) on :5433
 	docker run -d --name vulnviz-pg -e POSTGRES_PASSWORD=vulnviz -e POSTGRES_USER=vulnviz -e POSTGRES_DB=vulnviz \
+	  --shm-size=1g \
 	  -p 5433:5432 -v vulnviz-pgdata:/var/lib/postgresql/data cgr.dev/chainguard/postgres:latest \
 	  -c shared_buffers=1GB -c work_mem=256MB -c maintenance_work_mem=512MB -c max_wal_size=4GB
 

@@ -35,7 +35,7 @@ function openListBasis(r: DistroInfo['rules']): string | null {
 /** What says whether the version an unfixed package is built from is still maintained upstream, for the feeds that can be asked. */
 function lifecycleBasis(r: DistroInfo['rules']): string | null {
   switch (r.lifecycle_source) {
-    case 'endoflife_date': return 'whether upstream still maintains the version each unfixed package is built from: the version stream in the package name, looked up in endoflife.date\'s release cycles. Not stated by the feed, and not about what a package bundles'
+    case 'endoflife_date': return 'whether upstream still maintains the version each unfixed package is built from: the version stream in the package name, looked up in endoflife.date\'s release cycles. Not stated by the feed, and not about what a package bundles. An unfixed package in a version upstream has ended is not counted as open'
   }
   return null
 }
@@ -52,10 +52,11 @@ export function FeedNote({ d, link }: { d: DistroInfo; link?: boolean }) {
       <p>{d.notes}</p>
       <dl>
         <dt>Advisories</dt><dd>{int(d.advisories)}</dd>
-        <dt>Affected packages</dt><dd>{int(d.fixed_packages + d.open_packages)}<span style={{ color: 'var(--ink-3)' }}> ({int(d.fixed_packages)} fixed, {int(d.open_packages)} open)</span></dd>
+        <dt>Affected packages</dt><dd>{int(d.fixed_packages + d.open_packages)}<span style={{ color: 'var(--ink-3)' }}> ({int(d.fixed_packages)} fixed, {int(d.open_packages)} open{d.set_aside_packages > 0 && <>; and {int(d.set_aside_packages)} unfixed in versions upstream has ended, not counted</>})</span></dd>
         <dt>Fixes with a date</dt><dd>{d.fixed_packages ? `${int(d.dated_packages)} (${share(d.dated_packages, d.fixed_packages)})` : '–'}{d.dated_packages > 0 && <span style={{ color: 'var(--ink-3)' }}> from {date(d.first_dated_fix)}</span>}</dd>
         <dt>CVEs fully fixed</dt><dd>{int(d.fixed_cves)}</dd>
-        <dt>CVEs still open</dt><dd>{int(d.open_cves)}{d.unreported_cves > 0 && <span style={{ color: 'var(--ink-3)' }}> (and {int(d.unreported_cves)} a scanner does not report)</span>}</dd>
+        <dt>CVEs still open</dt><dd>{int(d.open_cves)}{d.unreported_cves > 0 && <span style={{ color: 'var(--ink-3)' }}> (and {int(d.unreported_cves)} a scanner does not report)</span>}
+          {d.set_aside_cves > 0 && <span style={{ color: 'var(--ink-3)' }}> (and {int(d.set_aside_cves)} unfixed only in versions upstream has ended, not counted)</span>}</dd>
         <dt>Fix time basis</dt><dd>{fixTimeBasis(d.rules)}</dd>
         {openListBasis(d.rules) && <><dt>Open list</dt><dd>{openListBasis(d.rules)}</dd></>}
         {lifecycleBasis(d.rules) && <><dt>Version EOL or current</dt><dd>{lifecycleBasis(d.rules)}</dd></>}
@@ -66,16 +67,19 @@ export function FeedNote({ d, link }: { d: DistroInfo; link?: boolean }) {
   )
 }
 
-/** How the CVE list and the facts are read, whatever the feed. */
-export function StatusLine() {
+/** How the CVE list and the facts are read, whatever the feed. feeds are the ones described beside it. */
+export function StatusLine({ feeds }: { feeds: DistroInfo[] }) {
   const { data: status } = useGet<Status>('/api/v1/status', {})
   if (!status) return null
+  // Only a feed with a record of upstream lifecycles has anything left out of both counts.
+  const aside = feeds.some(d => d.rules.lifecycle_source)
   return (
     <p className="status-line">
       CVE list: {int(status.cves)} published records from cve.org, last loaded {dateTime(status.last_cve_load)}. Derived tables rebuilt {dateTime(status.last_rebuild)}.
       Severity is the CNA's CVSS 3.1 rating when present, then CVSS 3.0, 4.0, CISA ADP, then the distribution's own rating; CVEs with none are shown as unrated.
       Each package a distribution lists as affected by a CVE is one fact, per release: fixed or still open. Time to fix is measured on the fixes that carry a real date:
       a package's own fix, or a CVE's first. In the counts of fixed and open, a CVE is fixed once every such package has a fix and open until then.
+      {aside && ' An unfixed package built from a version its upstream project has ended is in neither count, for the feeds where vulnviz can tell (see “Version EOL or current” above).'}{' '}
       CVEs that cve.org has not published are left out, since time to fix is measured from the CVE's publication.
     </p>
   )
@@ -89,7 +93,7 @@ export function NotesSection({ distros }: { distros: DistroInfo[] }) {
       <div className="notes">
         {distros.map(d => <FeedNote key={d.id} d={d} link />)}
       </div>
-      <StatusLine />
+      <StatusLine feeds={distros} />
     </section>
   )
 }

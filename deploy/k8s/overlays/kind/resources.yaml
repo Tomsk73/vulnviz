@@ -10,3 +10,7 @@ spec:
           resources:
             requests: { cpu: 100m, memory: 512Mi }
             limits: { memory: 2Gi }
+      # Half the base's shared memory for parallel queries, to fit the limit above.
+      volumes:
+        - name: shm
+          emptyDir: { medium: Memory, sizeLimit: 512Mi }

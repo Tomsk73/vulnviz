@@ -37,7 +37,6 @@ The overview (`/`) compares the distributions:
 | CVEs published per month | The upstream volume everyone is working against, by severity | `agg_cves_monthly` |
 | Browse CVEs | What is behind a number: the fixes that were timed, or everything a distribution lists as affected, fixed or open, narrowed by days to fix or days open, severity, status, package or CVE ID. For example, the CVEs Debian took 90 days or more to fix, or the ones Ubuntu has had open for over a year | same |
 | CVE lookup | One CVE: every package each distribution lists as affected, whether it is fixed, and how long that took | `cves`, `fact_cve_pkg` |
-| How each feed is read | The rule applied to each feed and the counts it produced | `distros`, `ingest_runs` |
 
 A row of links at the top of every page leads to each distribution's own
 page (`/distro/<id>`) and back to the overview; selecting a distribution's
@@ -54,7 +53,20 @@ carry over:
 | Known exploited CVEs | The overview's known exploited figures for this distribution, as tiles. Each count opens its list |
 | By release | Each release: what is listed, fixed and still open, the oldest open CVE, and time to fix. Selecting a release narrows the whole page to it |
 | By package | The same for each package, ranked by what is still open, with search, sorting and paging. Selecting a package, its open count or its timed fixes opens those records. For Chainguard both tables have a "Version EOL" column: what is unfixed in a version upstream has ended, which is in none of the other counts |
-| Browse CVEs, how this feed is read | As on the overview, for this distribution |
+| Browse CVEs | As on the overview, for this distribution |
+
+The explanations page (`/explanations`, linked from the top of every page)
+says how every figure is worked out: what is counted, how time to fix is
+measured, where derived fix times come from, what counts as open and what is
+left out as Version EOL, how the known exploited figures are read, and how
+each feed is read, with the counts it produced (`distros`, `ingest_runs`).
+The dashboard itself carries little text. Each section has a line or two
+under its title and an "Explanation" link that opens the page at that
+section's entry, and the keys to the \*, † and ‡ marks under the charts are
+one line each and link the same way. A distribution's page links to its own
+feed's entry. Each entry links back to the section it explains. The dashboard
+stays as it was underneath, so going back returns to the same place with the
+same filters and the same list open, and nothing is loaded again.
 
 Filters (date range, distributions, severity, all CVEs or only known
 exploited ones, release/ecosystem, unit, month basis, CVE scope) live in the
@@ -225,7 +237,7 @@ inspecting the data (November 2026):
 
 A fix without a real date is still a fix: it counts as fixed in every count
 of fixed and open, and only its duration is unknown, so it is left out of time
-to fix. The per-distribution notes on the dashboard repeat this.
+to fix. The per-feed notes on the explanations page repeat this.
 
 ### Derived fix times
 
@@ -233,8 +245,8 @@ Alpine, Echo and Docker Hardened Images publish which package version fixed a
 CVE but not when, so vulnviz derives the date from public records outside the
 feed and keeps it in the `fix_times` table. A derived time takes precedence over the advisory's own
 date (which for these feeds is not a fix date) and is timed like any other,
-but it is marked: `fix_time_derived` on the facts, an asterisk and a footnote
-on the dashboard. The switch under the ranking, "Include derived fix times" or
+but it is marked: `fix_time_derived` on the facts, and on the dashboard an
+asterisk with a one-line key that links to the explanation. The switch under the ranking, "Include derived fix times" or
 "Published fix times only", applies to every figure on the page; with
 published times only, a fix whose date was derived is still a fix but an
 undated one, so these three keep their counts of fixed and open and lose
@@ -329,7 +341,7 @@ catalog being brought up to date after months. On 3 December 2026 this dated
   `main` repository of every release that Alpine's `releases.json` says is
   still supported, and the rebuild makes an open fact of each, with the
   status `detected`. Nobody at Alpine reviews the matches, so the dashboard
-  marks Alpine's open figures with a dagger and explains them, and draws no
+  marks Alpine's open figures with a dagger that links to the explanation, and draws no
   chart of statuses for it. The `community` repository is left out: Alpine
   supports it only until the next release, and what the tracker matches
   there is mostly noise (of 1,684 CVEs for 3.24 on 4 December 2026, 446 were
@@ -484,7 +496,8 @@ and 801 are left out.
 
 What is left out is not hidden. Every chart and table that leaves something
 out marks the distribution with a double dagger (‡) and states the number,
-which opens the list; the status chart still draws the Version EOL part of
+which opens the list, in a one-line key that links to the explanation; the
+status chart still draws the Version EOL part of
 each bar, last and labelled as not counted; the release and package tables
 give it a column; and the record browser lists it under "Version EOL (not
 counted as open)". Time to fix is not changed by any of this: it is measured
@@ -496,7 +509,8 @@ Chainguard alone (the feed with a `lifecycle` block in
 distribution each unfixed package counts as open, including the ones a
 distribution itself marks as end of life or out of support (Red Hat, Debian,
 Ubuntu's ended releases). Read a comparison of open counts with that in
-mind; the report says so in a note whenever it applies.
+mind; the report says so in a note whenever it applies, and the explanations
+page says so under "Version EOL".
 
 Alpine says nothing itself. Every package its security tracker matches is
 stored as `detected`: found by a match, assessed by nobody.
@@ -632,6 +646,24 @@ make kind-up kind-load          # local cluster, port 30080 → localhost:8000
 make kind-deploy                # applies deploy/k8s/overlays/kind
 kubectl -n vulnviz logs -f job/vulnviz-ingest-bootstrap
 ```
+
+To put a change to the API or the web front end onto a cluster that is
+already running, without touching the database:
+
+```bash
+make kind-redeploy              # rebuild, load and restart the API and the web front end
+make kind-redeploy-api          # the API alone
+make kind-redeploy-web          # the web front end alone
+```
+
+These apply no manifests. Each rebuilds its image, loads it into kind and
+restarts its Deployment, so the database keeps running with its data, the
+bootstrap job does not start a full load, and the ingest CronJobs are left as
+they are. They name the cluster's own kubectl context (`kind-vulnviz`), so
+the current context does not matter. The API applies any new migration when
+it starts. A change to the ingest or to the rebuild of the derived tables is
+not covered: that needs the ingest image as well (`make kind-load`) and an
+ingest run.
 
 The base kustomization creates:
 
@@ -854,8 +886,14 @@ Responses are cached in memory until the next successful ingest run.
   beside the others (`agg_affected.set_aside`, `agg_distro.set_aside_*`), so
   a figure and the list behind it cannot disagree, and there is no switch:
   the count left out is always stated and always opens its list.
-- The pages are client-side routes (`/`, `/distro/<id>` and `/report`); nginx
-  serves the app for any path that is not a file.
+- The pages are client-side routes (`/`, `/distro/<id>`, `/report` and
+  `/explanations`, with the entry to open at in the fragment); nginx serves
+  the app for any path that is not a file. The explanations are drawn over
+  the page they were opened from, which stays mounted and out of sight and
+  keeps its whole query string, so its charts, filters and open list are as
+  they were on the way back and no request is repeated. A new explanation
+  goes on that page (`web/src/pages/ExplainPage.tsx`, with its id in
+  `web/src/explain.tsx`), not under a chart.
 - The report's headlines follow the figures. A measure is put forward for a
   distribution only where its figure, as printed, beats every other's, so the
   report cannot claim a lead the table under it does not show, and ties and

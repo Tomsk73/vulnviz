@@ -4,6 +4,7 @@ import { Filters, apiParams, releaseOf } from '../filters'
 import { distroColor, severityLabel } from '../palette'
 import { days, int, monthLabel } from '../format'
 import { DistroLink } from '../route'
+import { ExplainLink } from '../explain'
 import { DerivedMark, DerivedNote, DerivedToggle, derivedDistros } from './Derived'
 
 /** "11,895 timed · 53% already fixed": fixes timed after publication, and the share that shipped before it. */
@@ -39,13 +40,8 @@ export function Hero({ f, update, distros, selected }: { f: Filters; update: (p:
     <section className="hero" aria-labelledby="hero-h">
       <h2 id="hero-h">Median days to fix {sevText} {f.basis === 'cve_month' || f.scope === 'recent' ? 'published' : 'fixed'} {range}{eco ? `, ${eco}` : ''}</h2>
       <p className="lede">
-        {byCve
-          ? <>Days from the CVE's publication at cve.org to the first fix the distribution shipped{eco ? ` in ${eco}` : ', in any release'}, for CVEs it had not already fixed by then. </>
-          : <>Days from the CVE's publication at cve.org to the fix of each affected package{eco ? ` in ${eco}` : ', counted once per release'}, for packages not already fixed by then. </>}
-        The wide bar is the median; the thin bar reaches the 90th percentile and is cut off when the tail runs past the scale. Only fixes
-        with a real fix date are timed{f.basis === 'cve_month' ? '' : f.scope === 'recent' ? ', and only CVEs published inside the range count' : ', including fixes for CVEs published long before the range'}.
-        What is not fixed yet takes no part in this figure: it is counted under “Fixed and still open” and “Open right now” below.
-        Select a distribution to dig into its figures.
+        From the CVE's publication at cve.org to {byCve ? 'the first fix the distribution shipped' : 'the fix of each affected package'}{eco ? ` in ${eco}` : ''}.
+        Select a distribution to dig into its figures. <ExplainLink topic="time-to-fix" />
       </p>
       {derived.length > 0 && <DerivedToggle f={f} update={update} />}
       {error && <p className="error">Could not load the summary: {error}</p>}
@@ -69,11 +65,6 @@ export function Hero({ f, update, distros, selected }: { f: Filters; update: (p:
           </div>
         ))}
       </div>
-      <p className="rank-foot">
-        "Already fixed" is the share of dated fixes that shipped before the CVE record was published; they are counted, not timed. A feed that
-        dates the upload of a fix shows more of them than one that dates its advisory. Distributions whose feeds carry no fix
-        timestamps show no bar; see "How each feed is read" below.
-      </p>
       {f.derived && derived.length > 0 && <DerivedNote derived={derived} />}
     </section>
   )

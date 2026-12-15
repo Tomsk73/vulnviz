@@ -13,9 +13,11 @@ import { KevNotice, KevSection } from '../sections/Kev'
 import { CveFlowSection } from '../sections/CveFlowSection'
 import { BrowseSection } from '../sections/BrowseSection'
 import { CveLookup } from '../sections/CveLookup'
-import { NotesSection } from '../sections/NotesSection'
 
-/** Every distribution side by side: time to fix first, then what is fixed and what is still open. */
+/**
+ * Every distribution side by side: time to fix first, then what is fixed and what is still open. Each section
+ * says in a line what it shows and links to the explanations page for how it is worked out.
+ */
 export function OverviewPage({ f, update, distros }: { f: Filters; update: (p: Partial<Filters>) => void; distros: DistroInfo[] }) {
   const ids = useMemo(() => distros.map(d => d.id), [distros])
   const selected = useSelectedDistros(f, ids)
@@ -35,7 +37,6 @@ export function OverviewPage({ f, update, distros }: { f: Filters; update: (p: P
       <CveFlowSection f={f} />
       <BrowseSection f={f} distros={distros} selected={selected} b={b} set={set} reset={() => replace({})} />
       <CveLookup distros={distros} />
-      <NotesSection distros={distros} />
     </>
   )
 }

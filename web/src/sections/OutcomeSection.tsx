@@ -9,7 +9,7 @@ import { Section } from './Section'
 import { StackedColumns } from '../charts/StackedColumns'
 import { Legend } from '../charts/Legend'
 import { DataTable } from '../charts/DataTable'
-import { MatchedMark, MatchedNote, SetAsideMark, SetAsideNote, isMatched, matchedDistros, setsAside } from './Derived'
+import { MatchedMark, MatchedNote, SetAsideMark, SetAsideNote, isMatched, matchedDistros } from './Derived'
 
 /**
  * What became of the CVEs published in each month: how many of the CVEs (or
@@ -51,10 +51,10 @@ export function OutcomeSection({ f, distros, selected, onDrill, solo }: { f: Fil
 
   return (
     <Section id="outcome" title={`Fixed and still open: ${byCve ? 'CVEs' : 'affected packages'} by the month the CVE was published`}
-      lede={`${byCve
-        ? `Each column is the CVEs published that month that ${solo ? 'the distribution' : 'a distribution'} lists as affecting it. Here a CVE is fixed only once every affected package has a fix, and open while any is not, which is how a vulnerability scanner sees it.`
-        : `Each column is the packages ${solo ? 'the distribution' : 'a distribution'} lists as affected by the CVEs published that month, counted once per release: fixed, or still open as a vulnerability scanner would report it.`
-      } This always follows the CVE's publication date, whatever the month basis. Recent months have more still open because their CVEs have had less time.`}
+      explain="outcome"
+      lede={byCve
+        ? 'What became of the CVEs published each month: fixed once every affected package has a fix, open while any has not.'
+        : 'What became of the packages affected by the CVEs published each month, counted once per release.'}
       tools={
         <>
           <span className="seg" role="group" aria-label="Split columns by">
@@ -88,8 +88,7 @@ export function OutcomeSection({ f, distros, selected, onDrill, solo }: { f: Fil
           )
         })}
       </div>
-      {aside.length > 0 && <SetAsideNote items={aside} byCve={byCve} others={selected.some(id => !setsAside(distros.find(d => d.id === id)))}
-        onList={id => onDrill({ status: 'open', distro: id, lifecycle: 'eol' })} />}
+      {aside.length > 0 && <SetAsideNote items={aside} byCve={byCve} onList={id => onDrill({ status: 'open', distro: id, lifecycle: 'eol' })} />}
       {!solo && matchedDistros(distros, selected).length > 0 && <MatchedNote matched={matchedDistros(distros, selected)} />}
     </Section>
   )

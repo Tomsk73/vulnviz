@@ -27,8 +27,8 @@ export function SeveritySection({ f, d, update }: { f: Filters; d: DistroInfo; u
   }))
 
   return (
-    <Section id="severity" title="Time to fix, by severity"
-      lede={`Median days from publication to ${f.unit === 'cve' ? 'the first fix' : 'each package fix'}, for each severity. The wide bar is the median; the thin bar reaches the 90th percentile and is cut off when it runs past the scale. Select a severity to filter the whole page to it.`}
+    <Section id="severity" title="Time to fix, by severity" explain="time-by-severity"
+      lede={`Median days from publication to ${f.unit === 'cve' ? 'the first fix' : 'each package fix'}, for each severity. Select a severity to filter the whole page to it.`}
       table={<DataTable caption="Time to fix by severity" rows={tableRows} columns={[{ key: 'severity', label: 'Severity' }, ...mttrTableColumns]} />}>
       {error && <p className="error">Could not load time to fix by severity: {error}</p>}
       {rows.length === 0 && !loading

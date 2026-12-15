@@ -50,8 +50,8 @@ export function MttrSection({ f, distros, selected }: { f: Filters; distros: Dis
   }))
 
   return (
-    <Section id="mttr" title="Time to remediate, by month"
-      lede={`Days between a CVE's publication and the first fix, for ${monthlyBasisText(f)}. Fixes that shipped before the CVE record was published are counted in the table view but not timed.`}
+    <Section id="mttr" title="Time to remediate, by month" explain="time-by-month"
+      lede={`Days between a CVE's publication and the first fix, for ${monthlyBasisText(f)}.`}
       tools={
         <>
           <select className="select" value={stat} onChange={e => setStat(e.target.value as MttrStat)} aria-label="Statistic">

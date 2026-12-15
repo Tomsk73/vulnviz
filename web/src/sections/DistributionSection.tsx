@@ -31,8 +31,8 @@ export function DistributionSection({ f, distros, selected, onDrill, solo }: { f
   const tableRows = (data?.rows ?? []).map(r => ({ distro: distros.find(d => d.id === r.distro)?.name ?? r.distro, bucket: r.bucket, n: r.n }))
 
   return (
-    <Section id="dist" title="How long fixes take"
-      lede={`Share of fixes in the range that shipped within each window after the CVE was published. ${solo ? 'Fast fixes put the weight at the top.' : 'A distribution that fixes most things in under a week has its weight at the top.'}`}
+    <Section id="dist" title="How long fixes take" explain="how-long"
+      lede="Share of fixes in the range that shipped within each window after the CVE was published."
       tools={<span className="seg" role="group" aria-label="Scale"><button type="button" aria-pressed={percent} onClick={() => setPercent(true)}>Share</button><button type="button" aria-pressed={!percent} onClick={() => setPercent(false)}>Count</button></span>}
       table={<DataTable caption="Fix time distribution" rows={tableRows} columns={[...(solo ? [] : [{ key: 'distro', label: 'Distribution' }]), { key: 'bucket', label: 'Time to fix' }, { key: 'n', label: 'Fixes', num: true, format: v => int(v as number) }]} />}>
       {error && <p className="error">Could not load the distribution: {error}</p>}

@@ -8,8 +8,8 @@ import { Section } from './Section'
 import { HBars } from '../charts/HBars'
 import { Legend } from '../charts/Legend'
 import { DataTable } from '../charts/DataTable'
-import { MatchedNote, SetAsideNote, matchedDistros, matchedSign, setAsideSign, setsAside } from './Derived'
-import { LifecycleNote, OpenStatusChart, hasLifecycle } from './OpenStatusChart'
+import { MatchedNote, SetAsideNote, matchedDistros, matchedSign, setAsideSign } from './Derived'
+import { OpenStatusChart, hasLifecycle } from './OpenStatusChart'
 
 const ageColors = ['var(--sev-low)', 'var(--sev-medium)', 'var(--sev-high)', 'var(--sev-critical)']
 
@@ -53,8 +53,7 @@ export function BacklogSection({ f, distros, selected, onDrill }: { f: Filters; 
   // Its chart shows what is set aside too, apart from what counts.
   const byStatus = present.filter(id => !isMatched(id) && all.some(r => r.distro === id && r.state !== ''))
     .flatMap(id => distros.filter(d => d.id === id)).map(d => ({ d, rows: all.filter(r => r.distro === d.id) }))
-  // Some of those can also say whether upstream still maintains the version each open package is built from.
-  const split = byStatus.map(s => s.d).filter(hasLifecycle)
+  // Some distributions can also say whether upstream still maintains the version each open package is built from.
   const anySplit = distros.some(d => present.includes(d.id) && hasLifecycle(d))
   const states = openStates.filter(k => rows.some(r => openStateKey(r.state) === k))
   // Statuses a scanner does not report, as the API marks them.
@@ -69,8 +68,8 @@ export function BacklogSection({ f, distros, selected, onDrill }: { f: Filters; 
   }))
 
   return (
-    <Section id="backlog" title={`Open right now: ${byCve ? 'CVEs' : 'affected packages'} with no fix`}
-      lede={`Everything each distribution lists as affected with no fixed version as of the last refresh, whenever the CVE was published: the date range above does not apply here. ${byCve ? 'A CVE is open while any of its affected packages is.' : 'A package counts once per release.'} Age is counted from the CVE's publication.`}
+    <Section id="backlog" title={`Open right now: ${byCve ? 'CVEs' : 'affected packages'} with no fix`} explain="open-now"
+      lede="Everything with no fix as of the last refresh, whenever the CVE was published: the date range does not apply here."
       table={<DataTable caption={`${what[0].toUpperCase() + what.slice(1)} with no fix`} rows={tableRows} columns={[{ key: 'distro', label: 'Distribution' }, { key: 'severity', label: 'Severity' }, { key: 'age', label: 'Age' }, { key: 'state', label: 'Status' },
         ...(anySplit ? [{ key: 'version', label: 'Upstream version' }] : []), { key: 'reported', label: 'Reported by scanners' }, { key: 'counted', label: 'Counted as open' },
         { key: 'n', label: `${what[0].toUpperCase() + what.slice(1)} with no fix`, num: true, format: v => int(v as number) }]} />}>
@@ -78,8 +77,7 @@ export function BacklogSection({ f, distros, selected, onDrill }: { f: Filters; 
       {absent.length > 0 && !loading && <p className="chart-sub" style={{ marginBottom: 12 }}>{absent.join(', ')}: the feed lists shipped fixes only, so there is no open list to count.</p>}
       {unreportedCount > 0 && (
         <p className="chart-sub" style={{ marginBottom: 12 }}>
-          {int(unreportedCount)} of these {unitNoun(f, unreportedCount).replace('affected ', '')} {unreportedCount === 1 ? 'is' : 'are'} {unreported.join(' or ')}: a vulnerability scanner does not report
-          those, so they are listed here but not counted as still open in the chart above.
+          {int(unreportedCount)} of these {unitNoun(f, unreportedCount).replace('affected ', '')} {unreportedCount === 1 ? 'is' : 'are'} {unreported.join(' or ')}, which a vulnerability scanner does not report.
         </p>
       )}
       <div className="grid-two">
@@ -103,9 +101,7 @@ export function BacklogSection({ f, distros, selected, onDrill }: { f: Filters; 
           </div>
         ))}
       </div>
-      {aside.length > 0 && <SetAsideNote items={aside} byCve={byCve} others={present.some(id => !setsAside(distros.find(d => d.id === id)))}
-        onList={id => onDrill({ ...backlogList, distro: id, lifecycle: 'eol' })} />}
-      {split.length > 0 && <LifecycleNote split={split} />}
+      {aside.length > 0 && <SetAsideNote items={aside} byCve={byCve} onList={id => onDrill({ ...backlogList, distro: id, lifecycle: 'eol' })} />}
       {matched.length > 0 && <MatchedNote matched={matched} />}
     </Section>
   )

@@ -22,15 +22,14 @@ export function CveFlowSection({ f }: { f: Filters }) {
   const tableRows = (data?.rows ?? []).filter(r => r.severity !== 'all').map(r => ({ month: monthLabel(r.month), severity: severityLabel[r.severity], cves: r.cves }))
 
   return (
-    <Section id="cves" title={f.kev ? 'Known exploited CVEs published per month' : 'CVEs published per month'}
+    <Section id="cves" title={f.kev ? 'Known exploited CVEs published per month' : 'CVEs published per month'} explain="cves"
       lede={f.kev
-        ? 'The CVEs published at cve.org in the range that CISA has since added to its Known Exploited Vulnerabilities catalog, by headline CVSS rating, whatever software they are in. Recent months have fewer because exploitation takes time to come to light.'
-        : 'Everything published at cve.org in the range, by headline CVSS rating. This is the demand every distribution is working against; a rising unrated share usually means recent CVEs still waiting for a score.'}
+        ? 'The CVEs published at cve.org in the range that CISA has since added to its catalog, by headline CVSS rating, whatever software they are in.'
+        : 'Everything published at cve.org in the range, by headline CVSS rating: the demand every distribution is working against.'}
       table={<DataTable caption="CVEs published per month" rows={tableRows} columns={[{ key: 'month', label: 'Month' }, { key: 'severity', label: 'Severity' }, { key: 'cves', label: 'CVEs', num: true, format: v => int(v as number) }]} />}>
       {error && <p className="error">Could not load CVE volume: {error}</p>}
       <div className={`chart${loading ? ' loading' : ''}`}>
-        <p className="chart-title">{int(total)} {f.kev ? 'known exploited ' : ''}CVEs published</p>
-        <p className="chart-sub">Severity is the CNA's CVSS rating, falling back to CISA's enrichment.</p>
+        <p className="chart-title" style={{ marginBottom: 8 }}>{int(total)} {f.kev ? 'known exploited ' : ''}CVEs published</p>
         <StackedColumns title="CVEs published per month" months={months} series={series} values={values} height={240} />
         <Legend items={series.map(s => ({ label: s.label, color: s.color }))} />
       </div>

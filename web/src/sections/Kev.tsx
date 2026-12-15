@@ -6,7 +6,7 @@ import { Section } from './Section'
 import { HBars } from '../charts/HBars'
 import { Legend } from '../charts/Legend'
 import { DataTable } from '../charts/DataTable'
-import { DerivedMark, MatchedMark, MatchedNote, SetAsideNote, isMatched, matchedDistros, matchedSign, setAsideSign, setsAside } from './Derived'
+import { DerivedMark, DerivedNote, MatchedMark, MatchedNote, SetAsideNote, isMatched, matchedDistros, matchedSign, setAsideSign } from './Derived'
 
 /** The mark beside a CVE that is in CISA's Known Exploited Vulnerabilities catalog. */
 export function KevMark({ long, name }: { long?: boolean; name?: string }) {
@@ -46,21 +46,12 @@ const timingParts: Part[] = [
 
 const title = 'Known exploited CVEs (CISA KEV)'
 
-/** What CISA's two dates are, and that membership of the catalog is as it stands now. */
-function DatesNote() {
-  return (
-    <p>
-      <b>CISA’s dates.</b> CISA lists a CVE once it has evidence that it is being exploited, and sets US federal agencies a due date for dealing with it, usually three weeks later.
-      Neither date is addressed to distributions; they are used here as common reference points. A CVE counts as known exploited if it is in the catalog now, whenever it was added.
-    </p>
-  )
-}
-
 /**
  * How each distribution has dealt with the CVEs in CISA's Known Exploited Vulnerabilities catalog: what is
  * fixed and still open of the ones published in the date range, and when the fixes shipped against the day
  * CISA listed the CVE and the due date it sets. It shows these whether or not the page is filtered to them,
- * and every count opens its list. On a distribution's own page (solo) the figures are tiles.
+ * and every count opens its list. On a distribution's own page (solo) the figures are tiles. What CISA's two
+ * dates are is on the explanations page.
  */
 export function KevSection({ f, update, distros, selected, onDrill, solo }: {
   f: Filters; update: (p: Partial<Filters>) => void; distros: DistroInfo[]; selected: string[]; onDrill: Drill; solo?: boolean
@@ -79,9 +70,7 @@ export function KevSection({ f, update, distros, selected, onDrill, solo }: {
   const list = (id: string, to: Partial<Browse>) => onDrill({ ...to, kev: true, distro: id })
 
   const lede = <>
-    The CVEs CISA lists as exploited in attacks{catalog ? <>, from its Known Exploited Vulnerabilities catalog of {edition(catalog)} ({int(catalog.entries)} CVEs)</> : ''}.
-    {' '}{solo ? 'For' : 'For each distribution, for'} the ones published {range}: {byCve ? 'how many are fixed and how many still open' : 'how many of the packages they affect are fixed and how many still open'},
-    and when the fixes shipped against CISA’s own dates. {byCve ? 'A CVE is fixed once every affected package is.' : 'A package counts once per release.'}
+    The CVEs in CISA’s Known Exploited Vulnerabilities catalog{catalog ? <> of {edition(catalog)} ({int(catalog.entries)} CVEs)</> : ''} that were published {range}.
   </>
   const tools = <button type="button" className="btn" aria-pressed={f.kev} onClick={() => update({ kev: !f.kev })}
     title={f.kev ? 'Count every CVE again' : 'Count only known exploited CVEs in every figure on the page'}>Filter the page to these CVEs</button>
@@ -96,12 +85,11 @@ export function KevSection({ f, update, distros, selected, onDrill, solo }: {
     const late = r?.after_due ?? 0
     const mark = derives(id) && <DerivedMark />
     return (
-      <Section id="kev" title={title} lede={lede} tools={tools}>
+      <Section id="kev" title={title} lede={lede} explain="kev" tools={tools}>
         {error && <p className="error">Could not load the known exploited figures: {error}</p>}
         {missing}
         {catalog && !r && !loading && <p className="empty-note">It lists no known exploited CVE published in this range, and has no timed fix of one.</p>}
         {r && (
-          <>
             <div className="tiles" style={loading ? { opacity: 0.55 } : undefined}>
               <div className="tile">
                 <p className="t-label">{byCve ? 'Known exploited CVEs listed' : 'Packages they affect'}</p>
@@ -142,8 +130,6 @@ export function KevSection({ f, update, distros, selected, onDrill, solo }: {
                 </p>
               </div>
             </div>
-            <div className="rank-foot derived-note"><DatesNote /></div>
-          </>
         )}
       </Section>
     )
@@ -158,7 +144,8 @@ export function KevSection({ f, update, distros, selected, onDrill, solo }: {
   const leftOut = (id: string) => aside.some(a => a.d.id === id)
   const absent = selected.filter(id => !listed.includes(id) && !timed.includes(id) && !leftOut(id)).map(name)
   const matched = matchedDistros(distros, listed)
-  const anyDerived = timed.some(derives)
+  // The distributions whose bars carry an asterisk: their fix times are ones vulnviz derives.
+  const derivedTimed = distros.filter(d => timed.includes(d.id) && derives(d.id))
   const groupsOf = (parts: Part[], ids: string[]) => parts.map(p => ({ ...p, values: ids.map(id => p.of(row(id)!)) })).filter(g => g.values.some(v => v > 0))
   const outcome = groupsOf(outcomeParts, listed)
   const timing = groupsOf(timingParts, timed)
@@ -168,7 +155,7 @@ export function KevSection({ f, update, distros, selected, onDrill, solo }: {
   const count = (key: string, label: string) => ({ key, label, num: true, format: (v: unknown) => int(v as number) })
 
   return (
-    <Section id="kev" title={title} lede={lede} tools={tools}
+    <Section id="kev" title={title} lede={lede} explain="kev" tools={tools}
       table={<DataTable caption="Known exploited CVEs by distribution" rows={tableRows} columns={[
         { key: 'distro', label: 'Distribution' }, count('listed', byCve ? 'CVEs listed' : 'Packages affected'), count('fixed', 'Fixed'), count('open', 'Still open'),
         count('open_past_due', 'Open past due date'), count('timed', 'Timed fixes'), count('by_listing', 'By the day CISA listed it'), count('by_due', 'By CISA’s due date'),
@@ -200,7 +187,7 @@ export function KevSection({ f, update, distros, selected, onDrill, solo }: {
           {withMedian.length > 0 && (
             <div className={`chart${loading ? ' loading' : ''}`}>
               <p className="chart-title">Median days to fix a known exploited CVE</p>
-              <p className="chart-sub">From the CVE’s publication to {byCve ? 'its first fix' : 'each package fix'}, measured as in the ranking at the top of the page: over the fixes in the chart before this one that shipped after publication. A median over a handful of fixes is unsteady. Select a bar to list its fixes.</p>
+              <p className="chart-sub">From the CVE’s publication to {byCve ? 'its first fix' : 'each package fix'}. A median over a handful of fixes is unsteady. Select a bar to list its fixes.</p>
               <HBars title="Median days to fix a known exploited CVE" categories={fixNames(withMedian)} mode="grouped" valueFormat={v => days(v)}
                 groups={[{ key: 'median', label: 'Median days to fix', color: 'var(--sev-high)', values: withMedian.map(id => row(id)!.median!) }]}
                 selectHint="Select to list its fixes" onSelect={c => list(withMedian[c], { status: 'timed' })} />
@@ -208,13 +195,8 @@ export function KevSection({ f, update, distros, selected, onDrill, solo }: {
           )}
         </div>
       )}
-      {catalog && (
-        <div className="rank-foot derived-note">
-          <DatesNote />
-          {anyDerived && <p><b>* Fix times not published by the distribution.</b> vulnviz derives them from public records; the note under the ranking at the top of the page says how.</p>}
-        </div>
-      )}
-      {aside.length > 0 && <SetAsideNote items={aside} byCve={byCve} others={selected.some(id => !setsAside(info(id)))} onList={id => list(id, { status: 'open', lifecycle: 'eol' })} />}
+      {catalog && derivedTimed.length > 0 && <DerivedNote derived={derivedTimed} />}
+      {aside.length > 0 && <SetAsideNote items={aside} byCve={byCve} onList={id => list(id, { status: 'open', lifecycle: 'eol' })} />}
       {matched.length > 0 && <MatchedNote matched={matched} />}
     </Section>
   )

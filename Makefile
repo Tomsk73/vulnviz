@@ -3,8 +3,11 @@ DATABASE_URL ?= postgres://vulnviz:vulnviz@localhost:5433/vulnviz?sslmode=disabl
 export DATABASE_URL
 TAG ?= dev
 KIND_CLUSTER ?= vulnviz
+# The kubectl context kind gives the cluster. The redeploy targets name it, so
+# they reach this cluster whatever the current context is.
+KIND_CONTEXT ?= kind-$(KIND_CLUSTER)
 
-.PHONY: build test run-api run-web db-up db-down ingest-all ingest-cve ingest-kev ingest-advisories ingest-sync ingest-fix-dates ingest-fixtimes ingest-triage ingest-lifecycle aggregate images kind-up kind-load kind-deploy kind-bootstrap kind-down manifests
+.PHONY: build test run-api run-web db-up db-down ingest-all ingest-cve ingest-kev ingest-advisories ingest-sync ingest-fix-dates ingest-fixtimes ingest-triage ingest-lifecycle aggregate images kind-up kind-load kind-deploy kind-redeploy kind-redeploy-api kind-redeploy-web kind-bootstrap kind-down manifests
 
 build:            ## Build the Go binaries into bin/
 	go build -o bin/api ./cmd/api
@@ -91,6 +94,19 @@ kind-deploy: deploy/k8s/base/sources.yaml ## Apply the kind overlay (db, api, we
 	kubectl -n vulnviz rollout status deployment/vulnviz-api --timeout=180s
 	kubectl -n vulnviz rollout status deployment/vulnviz-web --timeout=180s
 	@echo "Open http://localhost:8000 once the bootstrap job has finished: kubectl -n vulnviz logs -f job/vulnviz-ingest-bootstrap"
+
+kind-redeploy: kind-redeploy-api kind-redeploy-web ## Put the API and the web front end as checked out onto a running kind cluster; the database, its data and the ingest jobs are not touched
+
+# One of the two on its own. The image is rebuilt and loaded, and the
+# Deployment restarted, which is what makes it run the new image: the tag does
+# not change and the image is not pulled again. Nothing is applied, so the
+# database is not restarted and the bootstrap job does not start a full load.
+# TAG must be the one the cluster runs (dev, in the base kustomization).
+kind-redeploy-api kind-redeploy-web: kind-redeploy-%: ## Rebuild, load and restart the API or the web front end alone
+	docker build -f build/Dockerfile.$* -t vulnviz-$*:$(TAG) .
+	kind load docker-image vulnviz-$*:$(TAG) --name $(KIND_CLUSTER)
+	kubectl --context $(KIND_CONTEXT) -n vulnviz rollout restart deployment/vulnviz-$*
+	kubectl --context $(KIND_CONTEXT) -n vulnviz rollout status deployment/vulnviz-$* --timeout=180s
 
 kind-down:
 	kind delete cluster --name $(KIND_CLUSTER)

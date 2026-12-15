@@ -301,7 +301,8 @@ table.data td .kev { padding: 0 5px; font-size: 10.5px; letter-spacing: .03em; }
 .empty-note code { font-size: 12.5px; color: var(--ink-2); }
 
 /* Report page ---------------------------------------------------------- */
-.distro-nav .report-link { margin-left: auto; }
+/* The explanations and the report sit apart from the distributions, at the end of the row. */
+.distro-nav .aside-link { margin-left: auto; }
 .report-head h2 { max-width: none; }
 .report-form { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 14px 16px; }
 .report-form label, .report-form .field { display: flex; flex-direction: column; gap: 5px; font-size: 13px; font-weight: 600; color: var(--ink-2); }
@@ -336,3 +337,55 @@ table.report-table tr > :nth-child(2) { background: var(--plane); }
 .report-notes { max-width: none; }
 .legend i.wash { opacity: .3; }
 .section-head .tools .input { min-width: 180px; }
+
+/* Explanations --------------------------------------------------------- */
+/* The page the explanations are read over stays laid out at its own width, so its charts need not be
+   measured or loaded again when it comes back. It only gives up its height and stops being seen. */
+.kept.away { visibility: hidden; height: 0; overflow: hidden; }
+/* A link to the explanations page, or from it to a section of the dashboard. */
+a.explain-link { color: var(--accent); font-weight: 600; text-decoration: none; white-space: nowrap; }
+a.explain-link:hover { text-decoration: underline; text-underline-offset: 3px; }
+/* What a mark beside a name or figure means, in one line under the figures. */
+.mark-key { line-height: 1.5; margin-bottom: 0; }
+.mark-key + .mark-key { margin-top: 4px; }
+.mark-key b { color: var(--ink-2); }
+.mark-key .matched-mark { margin: 0 1px 0 0; }
+.mark-key .link { font-variant-numeric: normal; }
+.explain-head { padding-bottom: 0; }
+.explain-head h2 { max-width: none; }
+.explain-head p.lede { margin-bottom: 12px; }
+.explain-back { margin: 0; font-size: 14px; }
+.explain { display: grid; grid-template-columns: 230px minmax(0, 1fr); gap: 0 56px; align-items: start; margin-top: 26px; padding-top: 30px; border-top: 1px solid var(--grid); }
+.explain-toc { position: sticky; top: 18px; max-height: calc(100vh - 36px); overflow-y: auto; font-size: 13.5px; line-height: 1.35; }
+.explain-toc ol { list-style: none; margin: 0; padding: 0; }
+.explain-toc li { margin: 0 0 9px; }
+.explain-toc ol ol { margin: 8px 0 12px; padding-left: 12px; border-left: 1px solid var(--grid); }
+.explain-toc ol ol li { margin-bottom: 6px; }
+.explain-toc a { color: var(--ink-2); text-decoration: none; }
+.explain-toc a:hover { color: var(--accent); }
+.explain-toc a[aria-current] { color: var(--ink); font-weight: 600; }
+.explain .mark { color: var(--ink-2); margin-right: 5px; }
+/* The daggers are drawn small in this typeface, as beside the figures they mark. */
+.explain .mark.dagger { font-size: 1.35em; line-height: 0; }
+.topic + .topic { border-top: 1px solid var(--grid); margin-top: 30px; padding-top: 34px; }
+.topic > h2 { font-size: 20px; font-weight: 600; letter-spacing: -0.005em; margin: 0 0 6px; }
+.topic > h3 { font-size: 15.5px; font-weight: 600; margin: 28px 0 4px; }
+.topic > h2, .topic > h3, .topic .note h3 { scroll-margin-top: 16px; }
+/* The entry a link opened the page at. */
+.topic .here { border-left: 3px solid var(--accent); padding-left: 10px; margin-left: -13px; }
+.topic > p, .topic > ul, .topic > dl { max-width: 72ch; font-size: 15px; line-height: 1.6; margin: 0 0 12px; }
+.topic > p.shown { font-size: 13.5px; color: var(--ink-3); margin-bottom: 12px; }
+.topic > p.status-line { font-size: 12.5px; max-width: none; margin: 26px 0 0; }
+.topic > ul { padding-left: 20px; }
+.topic > ul li { margin-bottom: 6px; }
+.topic > dl { display: grid; grid-template-columns: minmax(120px, 200px) minmax(0, 1fr); gap: 10px 22px; margin: 4px 0 16px; }
+.topic > dl > dt { font-weight: 600; }
+.topic > dl > dd { margin: 0; }
+.topic > p a:not(.explain-link), .topic > ul a, .topic > dl a { color: var(--accent); text-underline-offset: 3px; }
+.topic .notes { margin-top: 22px; }
+@media (max-width: 900px) {
+  .explain { grid-template-columns: minmax(0, 1fr); }
+  .explain-toc { position: static; max-height: none; margin-bottom: 30px; padding-bottom: 22px; border-bottom: 1px solid var(--grid); }
+  .topic > dl { grid-template-columns: minmax(0, 1fr); gap: 2px 0; }
+  .topic > dl > dd { margin-bottom: 10px; }
+}

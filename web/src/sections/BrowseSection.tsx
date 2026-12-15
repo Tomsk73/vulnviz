@@ -4,6 +4,7 @@ import { Filters, apiParams } from '../filters'
 import { Browse, SortKey, isDefaultBrowse, kevWhenFits, kevWhenLabel } from '../browse'
 import { Lifecycle, distroColor, lifecycleLabel, lifecycles, openStateKey, openStateLabel, openStates, severities, severityLabel } from '../palette'
 import { date, days, int, monthLabel } from '../format'
+import { ExplainLink } from '../explain'
 import { Section } from './Section'
 import { CveCard } from './CveCard'
 import { KevMark } from './Kev'
@@ -157,21 +158,13 @@ export function BrowseSection({ f, distros, selected, b, set, reset, solo }: {
     scope.push(b.month ? `CVE published in ${monthLabel(b.month)}` : anyDate ? 'CVE published at any time' : `CVE published ${range}`)
   }
   if (!timed && !fixed && !b.unreported) scope.push('reported by scanners')
-  const caveat = timed
-    ? `The fixes time to fix is measured on: the ones with a real fix date. ${byPackage ? 'A package is listed once per release.' : 'A CVE is listed once, at its first fix in any package or release, and is marked where other packages are still unfixed.'} A fix that shipped before the CVE was published has negative days.`
-    : fixed
-      ? `${byPackage ? 'A package is listed once per release.' : 'Here a CVE is fixed once every affected package has a fix, and took as long as the slowest.'} A fix whose feed gives no real date is listed without a duration (see “How each feed is read”).`
-      : `Open as of the last refresh; days open run from the CVE’s publication to then. ${byPackage ? '' : 'A CVE is open while any affected package is. '}Status is the reason the distribution itself gives, where it gives one.${canSplit ? ` “Version EOL” and “current version” say whether upstream still maintains the version ${byPackage ? 'the package' : 'an unfixed package'} is built from. ${
-        setAside
-          ? `These are in a version upstream has ended, so they are not counted as open in any figure${byPackage ? '' : ': each CVE here is unfixed in such versions only'}.`
-          : `What is unfixed ${byPackage ? '' : 'only '}in a version upstream has ended is not counted as open, and is listed under “Version EOL” instead.`}` : ''}`
 
   const first = b.page * PAGE + 1
   const last = Math.min(total, b.page * PAGE + rows.length)
 
   return (
-    <Section id="browse" title="Browse the CVEs behind the charts"
-      lede={`Every fix that was timed, and every ${byPackage ? 'package a distribution lists as affected by a CVE, fixed or still open, one row per release' : 'CVE a distribution lists as affecting it, fixed or still open'}. Select a bar in a chart above to open what it counted here, or filter directly. The filters at the top of the page apply here too.`}
+    <Section id="browse" title="Browse the CVEs behind the charts" explain="records"
+      lede="Select a bar in a chart above to list what it counted, or filter here. The filters at the top of the page apply too."
       tools={!isDefaultBrowse(b) ? <button type="button" className="btn" onClick={reset}>Reset list filters</button> : undefined}>
       <div className="browse-controls" role="group" aria-label="List filters">
         <span className="seg" role="group" aria-label="List">
@@ -270,7 +263,6 @@ export function BrowseSection({ f, distros, selected, b, set, reset, solo }: {
       {error && <p className="error">Could not load the list: {error}</p>}
       <p className="browse-summary" aria-live="polite">
         <b>{int(total)}</b> {noun}<span> · {scope.join(' · ')}</span>
-        <small>{caveat}</small>
       </p>
 
       <div className={`table-wrap browse-table${loading ? ' loading' : ''}${timed || fixed ? '' : ' with-status'}`}>
@@ -334,11 +326,12 @@ export function BrowseSection({ f, distros, selected, b, set, reset, solo }: {
             {rows.length === 0 && !loading && !error && !rangeBad && (
               <tr><td colSpan={cols.length} className="none">
                 Nothing matches these filters.
-                {timed && ' Only fixes with a real fix date are timed, so a feed without one has none to list here (see “How each feed is read”); its fixes are under “Fixed”.'}
-                {(fixed || b.status === 'all') && (b.min !== '' || b.max !== '') && ' Only fixes with a real fix date have a duration, so feeds without one never match a days filter (see “How each feed is read”).'}
+                {timed && ' Only fixes with a real fix date are timed, so a feed without one has none to list here; its fixes are under “Fixed”.'}
+                {(fixed || b.status === 'all') && (b.min !== '' || b.max !== '') && ' Only fixes with a real fix date have a duration, so feeds without one never match a days filter.'}
                 {open && ' A feed that lists shipped fixes only has no open list.'}
                 {open && !b.unreported && ' CVEs a tracker has not analysed or not established to apply are left out unless included above.'}
                 {canSplit && !setAside && ' What is unfixed in a version upstream has ended is listed under “Version EOL”.'}
+                {' '}<ExplainLink topic="feeds">How each feed is read</ExplainLink>
               </td></tr>
             )}
             {rows.length === 0 && loading && <tr><td colSpan={cols.length} className="none">Loading…</td></tr>}

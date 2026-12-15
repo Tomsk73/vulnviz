@@ -75,10 +75,10 @@ export function BreakdownSection({ f, d, by, onDrill, update }: {
   const last = Math.min(total, page * pageSize + rows.length)
 
   return (
-    <Section id={`by-${by}`} title={byPackage ? 'By package' : 'By release'}
+    <Section id={`by-${by}`} title={byPackage ? 'By package' : 'By release'} explain="breakdown"
       lede={byPackage
-        ? `Each package ${d.name} lists as affected${release ? ` in ${release}` : ''}: ${byCve ? 'the CVEs affecting it, fixed once every release has a fix' : 'counted once per CVE and release'}, how many are still open, and how long its fixes took. Select a package to list its records.`
-        : `Each release of ${d.name}: ${byCve ? 'the CVEs affecting it, fixed once every affected package in the release has a fix' : 'its affected packages, once per CVE'}, how many are still open, and how long its fixes took. Select a release to narrow the whole page to it.`}
+        ? `Each package ${d.name} lists as affected${release ? ` in ${release}` : ''}. Select a package to list its records.`
+        : `Each release of ${d.name}. Select a release to narrow the whole page to it.`}
       tools={
         <>
           {byPackage && (
@@ -157,12 +157,6 @@ export function BreakdownSection({ f, d, by, onDrill, update }: {
           </>
         )}
       </div>
-      <p className="rank-foot">
-        Fixed, still open and oldest open count what a vulnerability scanner reports for the CVEs published in the date range. Fixes timed, median and p90
-        are time to fix as in the rest of the page: fixes with a real fix date, placed in the range by the month basis and CVE scope.
-        {byCve && ` A CVE is timed at its first fix, so it can have a timed fix and still be open in another ${byPackage ? 'release' : 'package'}.`}
-        {aside && ` Version EOL counts what is unfixed in ${byPackage ? 'a package' : 'packages'} built from a version the upstream project has ended: it is left out of the affected, fixed and still open counts.`}
-      </p>
     </Section>
   )
 }

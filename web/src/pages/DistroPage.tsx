@@ -15,13 +15,14 @@ import { DistroBacklogSection } from '../sections/DistroBacklogSection'
 import { KevNotice, KevSection } from '../sections/Kev'
 import { BreakdownSection } from '../sections/BreakdownSection'
 import { BrowseSection } from '../sections/BrowseSection'
-import { FeedNote, StatusLine } from '../sections/NotesSection'
+import { ExplainLink } from '../explain'
 import { DerivedNote, DerivedToggle, MatchedNote, isMatched } from '../sections/Derived'
 
 /**
  * One distribution on its own: the same figures as the overview, then the
  * splits the overview has no room for (by severity, by release, by package),
- * each leading to the records behind it.
+ * each leading to the records behind it. How its feed is read is on the
+ * explanations page, which the link under its name opens.
  */
 export function DistroPage({ id, f, update, distros }: { id: string; f: Filters; update: (p: Partial<Filters>) => void; distros: DistroInfo[] }) {
   const d = distros.find(x => x.id === id)
@@ -45,7 +46,7 @@ export function DistroPage({ id, f, update, distros }: { id: string; f: Filters;
         <h2><i />{d.name}</h2>
         <p>
           {int(d.advisories)} advisories, last refreshed {dateTime(d.last_ingest)}{d.last_ingest_ok === false && <span className="error"> (failed)</span>}.{' '}
-          <button type="button" className="link" onClick={() => document.getElementById('feed-h')?.scrollIntoView({ block: 'center' })}>How this feed is read</button>
+          <ExplainLink topic="feeds" feed={id}>How this feed is read</ExplainLink>
         </p>
       </header>
       <FilterBar f={pf} update={update} distros={distros} only={d} />
@@ -64,12 +65,6 @@ export function DistroPage({ id, f, update, distros }: { id: string; f: Filters;
       <BreakdownSection f={pf} d={d} by="release" onDrill={drill} update={update} />
       <BreakdownSection f={pf} d={d} by="package" onDrill={drill} update={update} />
       <BrowseSection f={pf} distros={distros} selected={selected} b={b} set={set} reset={() => replace({})} solo />
-      <section className="section" aria-labelledby="feed-h">
-        <div className="section-head"><div><h2 id="feed-h">How this feed is read</h2>
-          <p>The rule that decides which of {d.name}'s fixes can be timed, and what it produced. Counts cover every CVE in the CVE list, whatever the date range.</p></div></div>
-        <div className="notes"><FeedNote d={d} /></div>
-        <StatusLine feeds={[d]} />
-      </section>
     </>
   )
 }

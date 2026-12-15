@@ -3,6 +3,7 @@ import { Filters, apiParams, fixNoun, fixWindow, releaseOf } from '../filters'
 import { Drill } from '../browse'
 import { severityLabel } from '../palette'
 import { days, int, monthLabel, share } from '../format'
+import { ExplainLink } from '../explain'
 import { DerivedMark, MatchedMark, isMatched } from './Derived'
 
 /** The headline figures of one distribution: time to fix, then what is still open. Each count opens its list. */
@@ -37,8 +38,7 @@ export function DistroSummary({ f, d, onDrill, derived }: { f: Filters; d: Distr
     <section className="summary" aria-labelledby="summary-h">
       <h3 id="summary-h" className="sr-only">Headline figures</h3>
       <p className="lede">
-        Time to fix covers {fixWindow(f, range)}{what ? ` (${what})` : ''}: days from the CVE's publication to {f.unit === 'cve' ? 'its first fix' : 'each package fix'}, for
-        fixes with a real fix date. What is still open is counted separately, as a vulnerability scanner would report it.
+        Time to fix covers {fixWindow(f, range)}{what ? ` (${what})` : ''}. What is still open is counted separately. <ExplainLink topic="time-to-fix" />
       </p>
       {error && <p className="error">Could not load the summary: {error}</p>}
       <div className="tiles">

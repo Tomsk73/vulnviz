@@ -8,8 +8,9 @@ import { Section } from './Section'
 import { HBars } from '../charts/HBars'
 import { Legend } from '../charts/Legend'
 import { DataTable } from '../charts/DataTable'
+import { ExplainLink } from '../explain'
 import { SetAsideNote, isMatched } from './Derived'
-import { LifecycleNote, OpenStatusChart, hasLifecycle } from './OpenStatusChart'
+import { OpenStatusChart, hasLifecycle } from './OpenStatusChart'
 
 // The backlog is everything open today: whenever the CVE was published, and
 // including what a scanner does not report. Its lists are opened the same way.
@@ -49,8 +50,8 @@ export function DistroBacklogSection({ f, d, onDrill }: { f: Filters; d: DistroI
   const noFix = `${what[0].toUpperCase() + what.slice(1)} with no fix`
 
   return (
-    <Section id="backlog" title={`Open right now: ${byCve ? 'CVEs' : 'affected packages'} with no fix`}
-      lede={`Everything ${d.name} lists as affected with no fixed version as of the last refresh, whenever the CVE was published: the date range above does not apply here. ${byCve ? 'A CVE is open while any of its affected packages is.' : 'A package counts once per release.'} Age is counted from the CVE's publication.`}
+    <Section id="backlog" title={`Open right now: ${byCve ? 'CVEs' : 'affected packages'} with no fix`} explain="open-now"
+      lede="Everything with no fix as of the last refresh, whenever the CVE was published: the date range does not apply here."
       table={<DataTable caption={noFix} rows={tableRows} columns={[{ key: 'severity', label: 'Severity' }, { key: 'age', label: 'Age' }, { key: 'state', label: 'Status' },
         ...(split ? [{ key: 'version', label: 'Upstream version' }] : []), { key: 'reported', label: 'Reported by scanners' }, { key: 'counted', label: 'Counted as open' },
         { key: 'n', label: noFix, num: true, format: v => int(v as number) }]} />}>
@@ -63,8 +64,7 @@ export function DistroBacklogSection({ f, d, onDrill }: { f: Filters; d: DistroI
           <>
             {unreportedCount > 0 && (
               <p className="chart-sub" style={{ marginBottom: 12 }}>
-                {int(unreportedCount)} of these {int(total)} {unitNoun(f, total).replace('affected ', '')} {unreportedCount === 1 ? 'is' : 'are'} {unreported.join(' or ')}: a vulnerability scanner does not report
-                those, so they are listed here but not counted as still open elsewhere on the page.
+                {int(unreportedCount)} of these {int(total)} {unitNoun(f, total).replace('affected ', '')} {unreportedCount === 1 ? 'is' : 'are'} {unreported.join(' or ')}, which a vulnerability scanner does not report.
               </p>
             )}
             <div className="grid-two">
@@ -81,13 +81,12 @@ export function DistroBacklogSection({ f, d, onDrill }: { f: Filters; d: DistroI
                   : <>
                       <p className="chart-title">Why each one is still open</p>
                       <p className="empty-note">{matched
-                        ? `${d.name} does not say: this list is its security tracker's match on package versions, which nobody has assessed. See the note under the headline figures.`
+                        ? <>{d.name} does not say: this list is its security tracker's match on package versions, which nobody has assessed. <ExplainLink topic="matched" /></>
                         : `${d.name}'s feed lists what is unfixed without saying why.`}</p>
                     </>}
               </div>
             </div>
-            {aside > 0 && <SetAsideNote items={[{ d, n: aside }]} byCve={byCve} others={false} onList={() => onDrill({ ...backlogList, lifecycle: 'eol' })} />}
-            {split && saysWhy && <LifecycleNote split={[d]} />}
+            {aside > 0 && <SetAsideNote items={[{ d, n: aside }]} byCve={byCve} onList={() => onDrill({ ...backlogList, lifecycle: 'eol' })} />}
           </>
         )}
     </Section>

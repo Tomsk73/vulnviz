@@ -49,8 +49,8 @@ export function DistroMttrSection({ f, d }: { f: Filters; d: DistroInfo }) {
   const tableRows = rows.map(r => ({ month: monthLabel(r.month!), n: r.n - r.before_publication, before: r.before_publication, median: r.median, p25: r.p25, p75: r.p75, p90: r.p90, mean: r.mean }))
 
   return (
-    <Section id="mttr" title="Time to remediate, by month"
-      lede={`Days between a CVE's publication and the first fix, for ${monthlyBasisText(f)}. The band holds the middle half of each month's fixes, from the 25th to the 75th percentile; the grey line is the 90th percentile. Fixes that shipped before the CVE record was published are counted in the table view but not timed.`}
+    <Section id="mttr" title="Time to remediate, by month" explain="time-by-month"
+      lede={`Days between a CVE's publication and the first fix, for ${monthlyBasisText(f)}.`}
       table={<DataTable caption="Time to remediate by month" rows={tableRows} columns={[{ key: 'month', label: 'Month' }, ...mttrTableColumns]} />}>
       {error && <p className="error">Could not load time to remediate: {error}</p>}
       <div className={`chart${loading ? ' loading' : ''}`}>

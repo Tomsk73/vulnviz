@@ -39,10 +39,8 @@ export function FixesSection({ f, distros, selected, onDrill, solo }: { f: Filte
 
   return (
     <Section id="fixes" title={`${byCve ? 'CVEs fixed' : 'Package fixes shipped'} per month, by severity`}
-      lede={`${f.basis === 'fix_month'
-        ? `How many ${byCve ? `CVEs ${solo ? 'were' : 'each distribution'} fixed` : `package fixes ${solo ? 'were' : 'each distribution'} shipped`} in each month`
-        : `${byCve ? 'CVEs fixed' : 'Package fixes'}, placed in the month the CVE was published rather than the month the fix shipped`
-      }, split by the CVE's own CVSS rating (the distribution's rating when cve.org has none). ${byCve ? 'A CVE counts once, at its first fix. ' : ''}Only fixes with a real fix date are counted: the ones time to fix is measured on.`}
+      explain="fixes-per-month"
+      lede={`The fixes time to fix is measured on, in the month ${f.basis === 'fix_month' ? 'each shipped' : 'their CVE was published'}.`}
       tools={solo ? undefined : <button type="button" className="btn" aria-pressed={sameScale} onClick={() => setSameScale(s => !s)}>Same scale</button>}
       table={<DataTable caption="Fixes per month by severity" rows={tableRows} columns={[...(solo ? [] : [{ key: 'distro', label: 'Distribution' }]), { key: 'month', label: 'Month' }, { key: 'severity', label: 'Severity' }, { key: 'fixes', label: 'Fixes', num: true, format: v => int(v as number) }]} />}>
       {error && <p className="error">Could not load fixes: {error}</p>}
